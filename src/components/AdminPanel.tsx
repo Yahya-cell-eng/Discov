@@ -56,12 +56,14 @@ import {
   CloudOff,
   UploadCloud,
   LogIn,
-  History
+  History,
+  BarChart3
 } from 'lucide-react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type { CloudBackupItem } from '../services/firebaseService';
 import GoogleDriveStoragePanel, { GoogleDriveStorageProps } from './GoogleDriveStoragePanel';
 import { PenaltyPhotoUploaderModal } from './PenaltyPhotoUploaderModal';
+import AdminScoreAnalyticsPanel from './AdminScoreAnalyticsPanel';
 import { playBeep } from '../utils/sound';
 import {
   MasterTournamentInfo,
@@ -190,8 +192,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmittingLogin, setIsSubmittingLogin] = useState(false);
 
-  // Active Admin Tabs: 'tournament' | 'referees' | 'assignments' | 'penalty_icons' | 'storage' | 'security' | 'reset_total'
-  const [activeTab, setActiveTab] = useState<'tournament' | 'referees' | 'assignments' | 'penalty_icons' | 'storage' | 'security' | 'reset_total'>('tournament');
+  // Active Admin Tabs: 'tournament' | 'analytics' | 'referees' | 'assignments' | 'penalty_icons' | 'storage' | 'security' | 'reset_total'
+  const [activeTab, setActiveTab] = useState<'tournament' | 'analytics' | 'referees' | 'assignments' | 'penalty_icons' | 'storage' | 'security' | 'reset_total'>('tournament');
 
   // Local Server Storage State
   const [storageStatus, setStorageStatus] = useState<StorageStatus | null>(null);
@@ -1626,6 +1628,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </button>
 
           <button
+            id="tab-btn-analytics"
+            onClick={() => setActiveTab('analytics')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'analytics'
+                ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4" />
+            Visualisasi Skor
+          </button>
+
+          <button
             id="tab-btn-penalty-icons"
             onClick={() => {
               setActiveTab('penalty_icons');
@@ -2906,6 +2921,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* =================================================================== */}
+        {/* TAB: ANALITIK & VISUALISASI SKOR (RECHARTS REAL-TIME) */}
+        {/* =================================================================== */}
+        {activeTab === 'analytics' && (
+          <AdminScoreAnalyticsPanel
+            arenasList={arenasList}
+            currentArenaId={currentArenaId}
+            state={state}
+            histories={histories}
+            allArenasMap={allArenasMap}
+          />
         )}
 
         {/* =================================================================== */}

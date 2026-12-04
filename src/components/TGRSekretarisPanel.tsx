@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import TGRJuriScoreDistributionChart from './TGRJuriScoreDistributionChart';
 import { getPublicAppOrigin } from '../utils/defaultClientState';
+import { groupSeniParticipantsByPool, isPesertaDisqualified, normalizePoolLabel } from '../utils/poolRankingUtils';
 
 interface TGRSekretarisPanelProps {
   state: TGRState;
@@ -29,6 +30,12 @@ export default function TGRSekretarisPanel({ state, dispatch, onBack, theme, onT
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showRegistrasiPage, setShowRegistrasiPage] = useState(false);
   const [showEvaluationChart, setShowEvaluationChart] = useState(false);
+  const [rosterViewMode, setRosterViewMode] = useState<'urutan' | 'klasemen_pool'>('urutan');
+
+  const poolGroups = useMemo(
+    () => groupSeniParticipantsByPool(state.pesertaList || [], state.jumlahJuri),
+    [state.pesertaList, state.jumlahJuri]
+  );
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -478,24 +485,26 @@ export default function TGRSekretarisPanel({ state, dispatch, onBack, theme, onT
     });
   };
 
-  // CSV Exporter
+  // CSV Exporter (Per Pool Ranking)
   const handleDownloadCSV = () => {
     playBeep('valid');
     let csv = "\uFEFF"; // BOM for Excel formatting
-    csv += 'No Urut,Nama,Kontingen,Kategori,Final Score,Ranking,Status,Deductions (Hukuman),Waktu Tampil\n';
-    state.pesertaList.forEach(p => {
-      csv += `${p.noUrut},"${p.nama}","${p.kontingen}","${p.kategori}",${p.finalScore !== undefined ? p.finalScore.toFixed(3) : '-'},${p.ranking || '-'},"${p.status}",${p.deductions},"${p.waktuTampil ? formatTime(p.waktuTampil) : '-'}"\n`;
+    csv += 'No Urut,No Undian,Nama,Kontingen,Kategori,Gender,Usia,Pool,Final Score,Ranking Pool,Status,Deductions (Hukuman),Waktu Tampil\n';
+    const sortedForCsv = poolGroups.flatMap(grp => grp.pesertaList);
+    sortedForCsv.forEach(p => {
+      const poolRank = isPesertaDisqualified(p) ? 'DISQ' : (p.rankingInPool ?? p.ranking ?? '-');
+      csv += `${p.noUrut},${p.noUndian || p.noUrut},"${p.nama}","${p.kontingen}","${p.kategori}","${p.gender || 'Putra'}","${p.usia || 'Dewasa'}","${normalizePoolLabel(p)}",${p.finalScore !== undefined ? p.finalScore.toFixed(3) : '-'},${poolRank},"${p.status}",${p.deductions},"${p.waktuTampil ? formatTime(p.waktuTampil) : '-'}"\n`;
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Rekap_Nilas_Seni_TGR_${state.namaEvent.replace(/\s+/g, '_')}_${Date.now()}.csv`;
+    a.download = `Rekap_Nilai_Seni_PerPool_${state.namaEvent.replace(/\s+/g, '_')}_${Date.now()}.csv`;
     a.click();
   };
 
-  // PDF Exporter using jsPDF (Landscape official document layout)
+  // PDF Exporter using jsPDF (Landscape official document layout grouped per Pool)
   const handleExportPDF = () => {
     playBeep('click');
     const doc = new jsPDF('l', 'mm', 'a4'); // landscape
@@ -504,19 +513,22 @@ export default function TGRSekretarisPanel({ state, dispatch, onBack, theme, onT
     
     let currentY = 18;
     
-    // Draw outer professional double borders
-    doc.setDrawColor(217, 119, 6); // gold
-    doc.setLineWidth(0.6);
-    doc.rect(8, 8, pageWidth - 16, pageHeight - 16);
-    doc.setDrawColor(30, 41, 59); // slate-800
-    doc.setLineWidth(0.2);
-    doc.rect(9, 9, pageWidth - 18, pageHeight - 18);
+    const drawFrame = () => {
+      doc.setDrawColor(217, 119, 6); // gold
+      doc.setLineWidth(0.6);
+      doc.rect(8, 8, pageWidth - 16, pageHeight - 16);
+      doc.setDrawColor(30, 41, 59); // slate-800
+      doc.setLineWidth(0.2);
+      doc.rect(9, 9, pageWidth - 18, pageHeight - 18);
+    };
+
+    drawFrame();
     
     // Header
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
     doc.setTextColor(15, 23, 42); // slate-900
-    doc.text("REKAPITULASI RESMI HASIL SKORING KATEGORI SENI (TGR)", pageWidth / 2, currentY, { align: "center" });
+    doc.text("REKAPITULASI RESMI HASIL SKORING KATEGORI SENI PER POOL (TGR)", pageWidth / 2, currentY, { align: "center" });
     currentY += 5;
     
     doc.setFont("helvetica", "normal");
@@ -542,101 +554,133 @@ export default function TGRSekretarisPanel({ state, dispatch, onBack, theme, onT
     doc.text(`NAMA EVENT     : ${state.namaEvent.toUpperCase()}`, 16, currentY + 6);
     doc.text(`GELANGGANG    : ${state.gelanggang.toUpperCase()}`, 16, currentY + 11);
     doc.text(`TANGGAL CETAK  : ${new Date().toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' })} WIB`, pageWidth - 100, currentY + 6);
-    doc.text(`JUMLAH JURI    : ${state.jumlahJuri} JURI`, pageWidth - 100, currentY + 11);
+    doc.text(`JUMLAH JURI    : ${state.jumlahJuri} JURI | TOTAL POOL: ${poolGroups.length}`, pageWidth - 100, currentY + 11);
     currentY += 20;
 
-    // Draw Table Header
-    doc.setFillColor(15, 23, 42); // slate-900
-    doc.rect(12, currentY, pageWidth - 24, 8, "F");
-    
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.setTextColor(255, 255, 255);
-    
-    doc.text("URUT", 14, currentY + 5.5);
-    doc.text("NAMA ATLET / TIM", 24, currentY + 5.5);
-    doc.text("KONTINGEN", 64, currentY + 5.5);
-    doc.text("KATEGORI", 100, currentY + 5.5);
-    
-    // Judges columns dynamic header
     let startJudgesX = 120;
     const colWidth = 10;
-    for (let j = 1; j <= state.jumlahJuri; j++) {
-      doc.text(`J${j}`, startJudgesX + (j - 1) * colWidth + 2, currentY + 5.5);
-    }
-    
     let endJudgesX = startJudgesX + state.jumlahJuri * colWidth;
-    doc.text("HUKUM", endJudgesX + 3, currentY + 5.5);
-    doc.text("WAKTU", endJudgesX + colWidth + 6, currentY + 5.5);
-    doc.text("SKOR AKHIR", endJudgesX + colWidth * 2 + 10, currentY + 5.5);
-    doc.text("PERINGKAT", pageWidth - 28, currentY + 5.5);
-    
-    currentY += 8;
 
-    // Draw Table Rows
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7.5);
-    doc.setTextColor(51, 65, 85);
-    
-    // Sort by Urut or Ranking
-    const sortedPeserta = [...state.pesertaList].sort((a, b) => a.noUrut - b.noUrut);
-    
-    if (sortedPeserta.length === 0) {
+    const drawPoolTableHeader = () => {
+      doc.setFillColor(15, 23, 42); // slate-900
+      doc.rect(12, currentY, pageWidth - 24, 8, "F");
+      
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(255, 255, 255);
+      
+      doc.text("UNDIAN", 14, currentY + 5.5);
+      doc.text("NAMA ATLET / TIM", 26, currentY + 5.5);
+      doc.text("KONTINGEN", 66, currentY + 5.5);
+      doc.text("POOL", 102, currentY + 5.5);
+      
+      for (let j = 1; j <= state.jumlahJuri; j++) {
+        doc.text(`J${j}`, startJudgesX + (j - 1) * colWidth + 2, currentY + 5.5);
+      }
+      
+      doc.text("HUKUM", endJudgesX + 3, currentY + 5.5);
+      doc.text("WAKTU", endJudgesX + colWidth + 6, currentY + 5.5);
+      doc.text("SKOR AKHIR", endJudgesX + colWidth * 2 + 10, currentY + 5.5);
+      doc.text("RANK POOL", pageWidth - 32, currentY + 5.5);
+      currentY += 8;
+    };
+
+    if (poolGroups.length === 0) {
+      drawPoolTableHeader();
       doc.setDrawColor(226, 232, 240);
       doc.rect(12, currentY, pageWidth - 24, 8);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.5);
+      doc.setTextColor(51, 65, 85);
       doc.text("Belum ada data roster peserta terdaftar.", pageWidth / 2, currentY + 5.5, { align: "center" });
       currentY += 8;
     } else {
-      sortedPeserta.forEach((p, index) => {
-        // Zebra row striping
-        if (index % 2 === 0) {
-          doc.setFillColor(248, 250, 252);
-          doc.rect(12, currentY, pageWidth - 24, 8, "F");
+      poolGroups.forEach((grp) => {
+        if (currentY > pageHeight - 42) {
+          doc.addPage('a4', 'l');
+          drawFrame();
+          currentY = 16;
         }
-        
-        doc.setDrawColor(226, 232, 240);
-        doc.line(12, currentY + 8, pageWidth - 12, currentY + 8);
-        
+
+        // Pool Banner
+        doc.setFillColor(241, 245, 249);
+        doc.setDrawColor(203, 213, 225);
+        doc.rect(12, currentY, pageWidth - 24, 7, "FD");
         doc.setFont("helvetica", "bold");
+        doc.setFontSize(8.5);
         doc.setTextColor(15, 23, 42);
-        doc.text(p.noUrut.toString(), 16, currentY + 5.5);
-        
-        doc.setFont("helvetica", "normal");
-        doc.setTextColor(51, 65, 85);
-        doc.text(p.nama, 24, currentY + 5.5);
-        doc.text(p.kontingen, 64, currentY + 5.5);
-        doc.text(p.kategori, 100, currentY + 5.5);
-        
-        // Draw individual scores
-        for (let j = 1; j <= state.jumlahJuri; j++) {
-          const sVal = p.scores ? p.scores[`juri${j}`] : undefined;
-          const text = sVal !== undefined ? sVal.toFixed(2) : "-";
-          doc.text(text, startJudgesX + (j - 1) * colWidth + 1, currentY + 5.5);
-        }
-        
-        doc.text(p.deductions ? p.deductions.toFixed(3) : "0.000", endJudgesX + 3, currentY + 5.5);
-        doc.text(p.waktuTampil ? formatTime(p.waktuTampil) : "00:00", endJudgesX + colWidth + 6, currentY + 5.5);
-        
-        doc.setFont("helvetica", "bold");
-        doc.setTextColor(15, 23, 42);
-        doc.text(p.finalScore !== undefined ? p.finalScore.toFixed(3) : "-", endJudgesX + colWidth * 2 + 10, currentY + 5.5);
-        
-        // Ranking color highlighting (Top 3)
-        if (p.ranking === 1) {
-          doc.setTextColor(217, 119, 6); // Gold
-          doc.text("JUARA 1", pageWidth - 28, currentY + 5.5);
-        } else if (p.ranking === 2) {
-          doc.setTextColor(100, 116, 139); // Silver
-          doc.text("JUARA 2", pageWidth - 28, currentY + 5.5);
-        } else if (p.ranking === 3) {
-          doc.setTextColor(180, 83, 9); // Bronze
-          doc.text("JUARA 3", pageWidth - 28, currentY + 5.5);
-        } else {
-          doc.setTextColor(100, 116, 139);
-          doc.text(p.ranking ? `RANK ${p.ranking}` : "-", pageWidth - 28, currentY + 5.5);
-        }
-        
-        currentY += 8;
+        doc.text(
+          `${grp.kategori.toUpperCase()} • ${grp.gender.toUpperCase()} • ${grp.usia.toUpperCase()} — ${grp.poolName.toUpperCase()} (${grp.scoredCount}/${grp.totalCount} Selesai)`,
+          16,
+          currentY + 4.8
+        );
+        currentY += 7.5;
+
+        drawPoolTableHeader();
+
+        grp.pesertaList.forEach((p, index) => {
+          if (currentY > pageHeight - 30) {
+            doc.addPage('a4', 'l');
+            drawFrame();
+            currentY = 16;
+            drawPoolTableHeader();
+          }
+
+          if (index % 2 === 0) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(12, currentY, pageWidth - 24, 8, "F");
+          }
+          
+          doc.setDrawColor(226, 232, 240);
+          doc.line(12, currentY + 8, pageWidth - 12, currentY + 8);
+          
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(7.5);
+          doc.setTextColor(15, 23, 42);
+          doc.text(String(p.noUndian || p.noUrut), 16, currentY + 5.5);
+          
+          doc.setFont("helvetica", "normal");
+          doc.setTextColor(51, 65, 85);
+          doc.text((p.nama || '-').slice(0, 22), 26, currentY + 5.5);
+          doc.text((p.kontingen || '-').slice(0, 18), 66, currentY + 5.5);
+          doc.text(grp.poolName.slice(0, 10), 102, currentY + 5.5);
+          
+          for (let j = 1; j <= state.jumlahJuri; j++) {
+            const sVal = p.scores ? p.scores[`juri${j}`] : undefined;
+            const text = sVal !== undefined ? sVal.toFixed(2) : "-";
+            doc.text(text, startJudgesX + (j - 1) * colWidth + 1, currentY + 5.5);
+          }
+          
+          doc.text(p.deductions ? p.deductions.toFixed(3) : "0.000", endJudgesX + 3, currentY + 5.5);
+          doc.text(p.waktuTampil ? formatTime(p.waktuTampil) : "00:00", endJudgesX + colWidth + 6, currentY + 5.5);
+          
+          doc.setFont("helvetica", "bold");
+          doc.setTextColor(15, 23, 42);
+          doc.text(p.finalScore !== undefined ? p.finalScore.toFixed(3) : "-", endJudgesX + colWidth * 2 + 10, currentY + 5.5);
+          
+          const poolRank = p.rankingInPool ?? p.ranking;
+          const isDisq = isPesertaDisqualified(p);
+          if (isDisq) {
+            doc.setTextColor(220, 38, 38);
+            doc.text("DISQ", pageWidth - 32, currentY + 5.5);
+          } else if (poolRank === 1) {
+            doc.setTextColor(217, 119, 6);
+            doc.text("JUARA 1", pageWidth - 32, currentY + 5.5);
+          } else if (poolRank === 2) {
+            doc.setTextColor(100, 116, 139);
+            doc.text("JUARA 2", pageWidth - 32, currentY + 5.5);
+          } else if (poolRank === 3) {
+            doc.setTextColor(180, 83, 9);
+            doc.text("JUARA 3", pageWidth - 32, currentY + 5.5);
+          } else {
+            doc.setTextColor(100, 116, 139);
+            doc.text(poolRank ? `RANK ${poolRank}` : "-", pageWidth - 32, currentY + 5.5);
+          }
+          
+          currentY += 8;
+        });
+
+        currentY += 5;
       });
     }
 
@@ -1897,7 +1941,28 @@ export default function TGRSekretarisPanel({ state, dispatch, onBack, theme, onT
                       </p>
                     </div>
 
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2 items-center">
+                      <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-950 border border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => { playBeep('click'); setRosterViewMode('urutan'); }}
+                          className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold uppercase cursor-pointer transition-all ${
+                            rosterViewMode === 'urutan' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Urutan Tampil
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { playBeep('click'); setRosterViewMode('klasemen_pool'); }}
+                          className={`px-2.5 py-1 rounded-md text-[10px] font-mono font-bold uppercase cursor-pointer transition-all ${
+                            rosterViewMode === 'klasemen_pool' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Ranking Pool ({poolGroups.length})
+                        </button>
+                      </div>
+
                       {state.pesertaList.length === 0 && (
                         <button
                           onClick={handleGenerateSampleData}
@@ -1927,9 +1992,78 @@ export default function TGRSekretarisPanel({ state, dispatch, onBack, theme, onT
                       <div className="text-center py-12 text-slate-500">
                         Belum ada peserta yang didaftarkan. Gunakan tombol 'Tambah Atlet' atau 'Seeding Sampel' di atas.
                       </div>
+                    ) : rosterViewMode === 'klasemen_pool' ? (
+                      poolGroups.map((grp) => (
+                        <div key={grp.poolKey} className="space-y-1.5 pb-3">
+                          <div className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800">
+                            <span className="text-[10px] font-mono font-black uppercase text-amber-400">
+                              {grp.kategori} • {grp.gender} • {grp.usia} • {grp.poolName}
+                            </span>
+                            <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                              {grp.scoredCount}/{grp.totalCount} Selesai
+                            </span>
+                          </div>
+                          {grp.pesertaList.map((p, idx) => {
+                            const isActive = p.id === state.activePesertaId;
+                            const poolRank = p.rankingInPool ?? p.ranking;
+                            const isDisq = isPesertaDisqualified(p);
+                            return (
+                              <div
+                                key={`${p.id || 'p'}__${idx}`}
+                                className={`p-3 rounded-xl border transition-all flex items-center justify-between ${
+                                  isActive
+                                    ? 'bg-amber-950/20 border-amber-500/80 text-white'
+                                    : 'bg-slate-900/20 border-slate-850 text-slate-300'
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center font-black font-mono tabular-nums text-xs ${
+                                    isDisq ? 'bg-red-950 text-red-400 border border-red-500/40' :
+                                    poolRank === 1 ? 'bg-amber-500 text-slate-950' :
+                                    poolRank === 2 ? 'bg-slate-300 text-slate-950' :
+                                    poolRank === 3 ? 'bg-amber-700 text-white' :
+                                    'bg-slate-800 text-slate-400'
+                                  }`}>
+                                    {isDisq ? 'DQ' : (poolRank ? `#${poolRank}` : '-')}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-[9px] font-mono uppercase text-amber-500/80 font-bold">
+                                      {grp.poolName} • UNDIAN #{p.noUndian || p.noUrut}
+                                    </div>
+                                    <div className={`text-sm font-black uppercase truncate ${theme === 'dark' ? 'text-white' : 'text-slate-800'}`}>
+                                      {p.nama}
+                                    </div>
+                                    <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+                                      {p.kontingen} {p.finalScore !== undefined ? `| SKOR: ${p.finalScore.toFixed(3)}` : '| MENUNGGU NILAI'} {p.waktuTampil !== undefined ? `| WAKTU: ${formatTime(p.waktuTampil)}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {!isActive ? (
+                                    <button
+                                      onClick={() => handleSetActivePeserta(p.id)}
+                                      className="px-2.5 py-1 bg-slate-800 border border-slate-700 hover:border-amber-500 text-amber-500 rounded text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-0.5"
+                                    >
+                                      <span>AKTIFKAN</span>
+                                      <ChevronRight className="w-3 h-3" />
+                                    </button>
+                                  ) : (
+                                    <span className="px-2.5 py-1 bg-amber-500 text-slate-950 text-[9px] font-black uppercase rounded-md animate-pulse">
+                                      AKTIF DI ARENA
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ))
                     ) : (
                       state.pesertaList.map((p, idx) => {
                         const isActive = p.id === state.activePesertaId;
+                        const poolLabel = normalizePoolLabel(p);
+                        const poolRank = p.rankingInPool ?? p.ranking;
+                        const isDisq = isPesertaDisqualified(p);
                         return (
                           <div
                             key={`${p.id || 'p'}__${idx}`}
@@ -1946,13 +2080,13 @@ export default function TGRSekretarisPanel({ state, dispatch, onBack, theme, onT
 
                               <div>
                                 <div className="text-[9px] font-mono uppercase text-amber-500/80 font-bold">
-                                  KATEGORI: {p.kategori}
+                                  KATEGORI: {p.kategori} • {poolLabel}
                                 </div>
                                 <div className={`text-sm font-black uppercase ${theme === 'dark' ? 'text-white' : 'text-slate-800'}`}>
                                   {p.nama}
                                 </div>
-                                <div className="text-[10px] font-mono text-slate-400">
-                                  {p.kontingen} {p.ranking !== undefined ? `| RANK ${p.ranking}` : ''} {p.finalScore !== undefined ? `| SKOR: ${p.finalScore.toFixed(3)}` : ''} {p.waktuTampil !== undefined ? `| WAKTU: ${formatTime(p.waktuTampil)}` : ''}
+                                <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+                                  {p.kontingen} {isDisq ? '| DISQ' : poolRank !== undefined ? `| RANK #${poolRank} (${poolLabel})` : ''} {p.finalScore !== undefined ? `| SKOR: ${p.finalScore.toFixed(3)}` : ''} {p.waktuTampil !== undefined ? `| WAKTU: ${formatTime(p.waktuTampil)}` : ''}
                                 </div>
                               </div>
                             </div>

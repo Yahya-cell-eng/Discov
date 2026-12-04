@@ -9,6 +9,7 @@ import { TGRState, TGRPeserta } from '../types';
 import { Maximize2, Minimize2, Shield, BarChart3, X, Edit3 } from 'lucide-react';
 import { playBeep } from '../utils/sound';
 import TGRJuriScoreDistributionChart from './TGRJuriScoreDistributionChart';
+import { isPesertaDisqualified, normalizePoolLabel } from '../utils/poolRankingUtils';
 
 interface TGRMonitorPanelProps {
   state: TGRState;
@@ -418,6 +419,21 @@ export default function TGRMonitorPanel({ state, dispatch, onBack, theme }: TGRM
                 <div className="text-xs md:text-sm font-bold text-cyan-300 uppercase tracking-wide font-sans mt-0.5 truncate">
                   {activePeserta ? (activePeserta.nama || 'ATLET') : 'ANDREAS'}
                 </div>
+                {activePeserta && (
+                  <div className="flex items-center gap-2 mt-1 text-[10px] font-mono font-bold uppercase text-amber-300">
+                    <span>{normalizePoolLabel(activePeserta)}</span>
+                    {activePeserta.finalScore !== undefined && (
+                      <>
+                        <span className="text-blue-400">•</span>
+                        <span>
+                          {isPesertaDisqualified(activePeserta)
+                            ? 'DISKUALIFIKASI'
+                            : `PERINGKAT #${activePeserta.rankingInPool ?? activePeserta.ranking ?? '-'}`}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
               {/* Optional Shield/Badge Icon */}
               <div className="w-8 h-8 md:w-10 md:h-10 rounded-full bg-cyan-950/60 border border-cyan-400/40 flex items-center justify-center flex-shrink-0 text-cyan-300">

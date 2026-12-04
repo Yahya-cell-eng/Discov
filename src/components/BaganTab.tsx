@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  Trophy, Plus, Trash2, Award, Play, RotateCcw, Edit, X, Save, Users, HelpCircle, Sparkles
+  Trophy, Plus, Trash2, Award, Play, RotateCcw, Edit, X, Save, Users, HelpCircle, Sparkles, Medal, ListOrdered
 } from 'lucide-react';
 import { MatchState, BaganMatch, BaganCategory } from '../types';
 import { playBeep } from '../utils/sound';
@@ -17,6 +17,7 @@ import {
   propagateBracketWithAutoAdvance, 
   isByeAthlete 
 } from '../utils/bracketProgression';
+import { computeTandingPoolStandings, extractTandingPoolName } from '../utils/poolRankingUtils';
 
 interface BaganTabProps {
   theme: 'dark' | 'light';
@@ -283,11 +284,17 @@ export default function BaganTab({ theme, state, dispatch, setActiveTab }: Bagan
   };
 
   const [selectedCatId, setSelectedCatId] = useState<string>(categories[0]?.id || "");
+  const [viewMode, setViewMode] = useState<'bracket' | 'ranking'>('bracket');
   const [newCatName, setNewCatName] = useState("");
   const [newCatGender, setNewCatGender] = useState<'Putra' | 'Putri'>('Putra');
   const [newCatSize, setNewCatSize] = useState<2 | 4 | 8 | 16>(4);
   const [newCatKelas, setNewCatKelas] = useState("Kelas A");
   const [newCatUsia, setNewCatUsia] = useState("Remaja");
+
+  const tandingPoolStandings = useMemo(
+    () => computeTandingPoolStandings(categories, state.histories || []),
+    [categories, state.histories]
+  );
 
   const [showLottingModal, setShowLottingModal] = useState(false);
   const [showAturUrutanModal, setShowAturUrutanModal] = useState(false);
@@ -763,6 +770,7 @@ export default function BaganTab({ theme, state, dispatch, setActiveTab }: Bagan
         return {
           id: `cat_${Date.now()}_pool_manual_${idx + 1}`,
           name: `${activeCategory.name}${pool.nameSuffix}`,
+          pool: pool.nameSuffix.replace(/^\s*-\s*/, '').trim(),
           gender: activeCategory.gender,
           size: bracketSize,
           kelas: activeCategory.kelas,
@@ -820,11 +828,13 @@ export default function BaganTab({ theme, state, dispatch, setActiveTab }: Bagan
         const poolMatches = generateMatchesForSize(bracketSize);
         const populatedMatches = populateBracketWithAthletes(poolMatches, group, bracketSize);
 
-        const suffix = athleteGroups.length > 1 ? ` - Pool ${String.fromCharCode(64 + poolNum)}` : ''; // Pool A, Pool B, etc.
+        const poolLabel = `Pool ${String.fromCharCode(64 + poolNum)}`;
+        const suffix = athleteGroups.length > 1 ? ` - ${poolLabel}` : ''; // Pool A, Pool B, etc.
 
         return {
           id: `cat_${Date.now()}_pool_${poolNum}`,
           name: `${activeCategory.name}${suffix}`,
+          pool: poolLabel,
           gender: activeCategory.gender,
           size: bracketSize,
           kelas: activeCategory.kelas,
@@ -1054,6 +1064,9 @@ export default function BaganTab({ theme, state, dispatch, setActiveTab }: Bagan
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 text-[9px] uppercase font-black tracking-wider bg-cyan-950/50 text-cyan-300 border border-cyan-800/50 rounded-md">
+                  {extractTandingPoolName(activeCategory)}
+                </span>
                 {activeCategory.kelas && (
                   <span className="px-2 py-0.5 text-[9px] uppercase font-black tracking-wider bg-amber-950/50 text-amber-400 border border-amber-900/40 rounded-md">
                     {activeCategory.kelas}
@@ -1069,6 +1082,28 @@ export default function BaganTab({ theme, state, dispatch, setActiveTab }: Bagan
                 }`}>
                   Kategori {activeCategory.gender}
                 </span>
+
+                {/* View Mode Toggle: Bagan vs Ranking Pool */}
+                <div className="flex items-center p-0.5 rounded-md bg-slate-900 border border-slate-700">
+                  <button
+                    onClick={() => { playBeep('click'); setViewMode('bracket'); }}
+                    className={`px-2.5 py-1 text-[10px] font-black uppercase rounded transition-colors cursor-pointer ${
+                      viewMode === 'bracket' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Bagan
+                  </button>
+                  <button
+                    onClick={() => { playBeep('click'); setViewMode('ranking'); }}
+                    className={`px-2.5 py-1 text-[10px] font-black uppercase rounded flex items-center gap-1 transition-colors cursor-pointer ${
+                      viewMode === 'ranking' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <ListOrdered className="w-3 h-3" />
+                    Ranking Pool
+                  </button>
+                </div>
+
                 {/* Dynamic bracket size adjuster */}
                 <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 px-1.5 py-0.5 rounded-md">
                   <span className="text-[9px] uppercase font-black text-slate-400">Ukuran:</span>
@@ -1112,7 +1147,83 @@ export default function BaganTab({ theme, state, dispatch, setActiveTab }: Bagan
               </div>
             </div>
 
-            {/* Bracket columns display */}
+            {viewMode === 'ranking' ? (() => {
+              const activePoolGroup = tandingPoolStandings.find((g) => g.categoryId === activeCategory.id);
+              const standings = activePoolGroup?.standings || [];
+              return (
+                <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-800 bg-slate-950/60">
+                    <div className="flex items-center gap-2">
+                      <Medal className="w-4 h-4 text-amber-400" />
+                      <span className="text-xs font-black uppercase tracking-wider text-slate-200">
+                        Klasemen {extractTandingPoolName(activeCategory)} — {activeCategory.name}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                      {activePoolGroup?.completedMatches || 0} / {activePoolGroup?.totalMatches || 0} Partai Selesai • {standings.length} Atlet
+                    </span>
+                  </div>
+
+                  {standings.length === 0 ? (
+                    <div className="p-10 text-center border border-slate-800 rounded-xl text-slate-500 text-xs font-mono">
+                      Belum ada atlet terdaftar pada bagan pool ini. Gunakan Lotting atau Atur Peserta terlebih dahulu.
+                    </div>
+                  ) : (
+                    <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950/70">
+                      <table className="w-full text-left text-xs font-mono">
+                        <thead className="bg-slate-900 text-slate-400 text-[10px] uppercase font-bold border-b border-slate-800">
+                          <tr>
+                            <th className="p-3 w-16 text-center">Rank</th>
+                            <th className="p-3">Nama Pesilat</th>
+                            <th className="p-3">Kontingen</th>
+                            <th className="p-3 text-center">Main</th>
+                            <th className="p-3 text-center text-emerald-400">Menang</th>
+                            <th className="p-3 text-center text-rose-400">Kalah</th>
+                            <th className="p-3 text-right">Poin +/-</th>
+                            <th className="p-3 text-right">Status / Medali</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/70 text-slate-200">
+                          {standings.map((row, idx) => (
+                            <tr key={`${row.nama}_${row.kontingen}_${idx}`} className="hover:bg-slate-900/60">
+                              <td className="p-3 text-center font-black tabular-nums">
+                                <span className={`inline-flex items-center justify-center w-6 h-6 rounded-md text-[11px] ${
+                                  row.rank === 1 ? 'bg-amber-500 text-slate-950' :
+                                  row.rank === 2 ? 'bg-slate-300 text-slate-950' :
+                                  row.rank === 3 ? 'bg-amber-700 text-white' :
+                                  'bg-slate-800 text-slate-400'
+                                }`}>
+                                  #{row.rank}
+                                </span>
+                              </td>
+                              <td className="p-3 font-bold uppercase text-white">{row.nama}</td>
+                              <td className="p-3 uppercase text-amber-300 font-semibold">{row.kontingen}</td>
+                              <td className="p-3 text-center tabular-nums text-slate-300">{row.matchesPlayed}</td>
+                              <td className="p-3 text-center tabular-nums font-bold text-emerald-400">{row.wins}</td>
+                              <td className="p-3 text-center tabular-nums text-rose-400">{row.losses}</td>
+                              <td className="p-3 text-right tabular-nums text-slate-300">
+                                {row.pointsFor} - {row.pointsAgainst} ({row.pointDiff >= 0 ? `+${row.pointDiff}` : row.pointDiff})
+                              </td>
+                              <td className="p-3 text-right">
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  row.medal === 'gold' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' :
+                                  row.medal === 'silver' ? 'bg-slate-400/20 text-slate-200 border border-slate-400/40' :
+                                  row.medal === 'bronze' ? 'bg-orange-600/20 text-orange-300 border border-orange-500/40' :
+                                  'bg-slate-800 text-slate-400'
+                                }`}>
+                                  {row.statusLabel}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })() : (
+            /* Bracket columns display */
             <div className="flex-1 overflow-x-auto overflow-y-auto pb-4 flex gap-6 items-center min-h-0 justify-start px-2">
               
               {/* OCTO FINALS column (only for size 16) */}
@@ -1208,6 +1319,7 @@ export default function BaganTab({ theme, state, dispatch, setActiveTab }: Bagan
               </div>
 
             </div>
+            )}
           </div>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">

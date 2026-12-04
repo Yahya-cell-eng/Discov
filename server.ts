@@ -18,7 +18,8 @@ import {
   recalculateArenaScores,
   recalculateArenaTGRScores,
   determineArenaWinner,
-  updateArenaBaganWinner
+  updateArenaBaganWinner,
+  buildMatchTechniqueDetail
 } from './server/arenas.ts';
 import {
   masterDataState,
@@ -50,6 +51,11 @@ import {
 } from './server/builder.ts';
 
 const getPort = (): number => {
+  const portEqArg = process.argv.find(arg => arg.startsWith('--port='));
+  if (portEqArg) {
+    const p = parseInt(portEqArg.split('=')[1], 10);
+    if (!isNaN(p)) return p;
+  }
   const portArgIndex = process.argv.indexOf('--port');
   if (portArgIndex !== -1 && process.argv[portArgIndex + 1]) {
     const p = parseInt(process.argv[portArgIndex + 1], 10);
@@ -70,7 +76,22 @@ const getPort = (): number => {
   return 3000;
 };
 
+const getHost = (): string => {
+  const hostEqArg = process.argv.find(arg => arg.startsWith('--host='));
+  if (hostEqArg) {
+    const h = hostEqArg.split('=')[1]?.trim();
+    if (h) return h;
+  }
+  const hostArgIndex = process.argv.indexOf('--host');
+  if (hostArgIndex !== -1 && process.argv[hostArgIndex + 1]) {
+    const h = process.argv[hostArgIndex + 1].trim();
+    if (h) return h;
+  }
+  return '0.0.0.0';
+};
+
 const PORT = getPort();
+const HOST = getHost();
 
 const app = express();
 
@@ -101,13 +122,21 @@ ensureClientBuildOnStartup();
 // Graceful shutdown hooks to ensure all state is flushed to disk
 process.on('SIGINT', () => {
   console.log('[Server] Menerima sinyal SIGINT, menyimpan data ke server lokal...');
-  saveLocalStorage(true);
+  try {
+    saveLocalStorage(true);
+  } catch (err) {
+    console.error('[Server] Gagal menyimpan data saat SIGINT:', err);
+  }
   process.exit(0);
 });
 
 process.on('SIGTERM', () => {
   console.log('[Server] Menerima sinyal SIGTERM, menyimpan data ke server lokal...');
-  saveLocalStorage(true);
+  try {
+    saveLocalStorage(true);
+  } catch (err) {
+    console.error('[Server] Gagal menyimpan data saat SIGTERM:', err);
+  }
   process.exit(0);
 });
 
@@ -1687,7 +1716,7 @@ app.post('/api/action', (req, res) => {
         state.timerActive = false;
 
         const newHistory: MatchHistory = {
-          id: Math.random().toString(36).substring(2),
+          id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           namaEvent: state.namaEvent,
           partai: state.partai,
           kelas: state.kelas,
@@ -1697,7 +1726,10 @@ app.post('/api/action', (req, res) => {
           winner: state.winner,
           skorAkhirMerah: state.scores.merah.total,
           skorAkhirBiru: state.scores.biru.total,
-          tanggal: new Date().toISOString()
+          tanggal: new Date().toISOString(),
+          arenaId: arena.info.id,
+          gelanggang: arena.info.nama,
+          detailTeknik: buildMatchTechniqueDetail(state)
         };
         arena.histories.push(newHistory);
 
@@ -1713,7 +1745,7 @@ app.post('/api/action', (req, res) => {
         state.timerActive = false;
 
         const newHistory: MatchHistory = {
-          id: Math.random().toString(36).substring(2),
+          id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           namaEvent: state.namaEvent,
           partai: state.partai,
           kelas: state.kelas,
@@ -1723,7 +1755,10 @@ app.post('/api/action', (req, res) => {
           winner: state.winner,
           skorAkhirMerah: state.scores.merah.total,
           skorAkhirBiru: state.scores.biru.total,
-          tanggal: new Date().toISOString()
+          tanggal: new Date().toISOString(),
+          arenaId: arena.info.id,
+          gelanggang: arena.info.nama,
+          detailTeknik: buildMatchTechniqueDetail(state)
         };
         arena.histories.push(newHistory);
 
@@ -1739,7 +1774,7 @@ app.post('/api/action', (req, res) => {
         state.timerActive = false;
 
         const newHistory: MatchHistory = {
-          id: Math.random().toString(36).substring(2),
+          id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           namaEvent: state.namaEvent,
           partai: state.partai,
           kelas: state.kelas,
@@ -1749,7 +1784,10 @@ app.post('/api/action', (req, res) => {
           winner: state.winner,
           skorAkhirMerah: state.scores.merah.total,
           skorAkhirBiru: state.scores.biru.total,
-          tanggal: new Date().toISOString()
+          tanggal: new Date().toISOString(),
+          arenaId: arena.info.id,
+          gelanggang: arena.info.nama,
+          detailTeknik: buildMatchTechniqueDetail(state)
         };
         arena.histories.push(newHistory);
 
@@ -1886,7 +1924,7 @@ app.post('/api/action', (req, res) => {
         state.timerActive = false;
 
         const newHistory: MatchHistory = {
-          id: Math.random().toString(36).substring(2),
+          id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           namaEvent: state.namaEvent,
           partai: state.partai,
           kelas: state.kelas,
@@ -1896,7 +1934,10 @@ app.post('/api/action', (req, res) => {
           winner: state.winner,
           skorAkhirMerah: state.scores.merah.total,
           skorAkhirBiru: state.scores.biru.total,
-          tanggal: new Date().toISOString()
+          tanggal: new Date().toISOString(),
+          arenaId: arena.info.id,
+          gelanggang: arena.info.nama,
+          detailTeknik: buildMatchTechniqueDetail(state)
         };
         arena.histories.push(newHistory);
 
@@ -2075,7 +2116,9 @@ app.post('/api/action', (req, res) => {
             noUndian: peserta.noUndian || newNoUrut,
             partai: peserta.partai || `PARTAI ${peserta.partaiNumber || newNoUrut}`,
             partaiNumber: peserta.partaiNumber || newNoUrut,
-            pool: peserta.pool || `Pool A`,
+            pool: peserta.pool || peserta.poolName || `Pool A`,
+            poolName: peserta.poolName || peserta.pool || `Pool A`,
+            isFinalPool: Boolean(peserta.isFinalPool),
             gender: peserta.gender || 'Putra',
             usia: peserta.usia || 'Dewasa',
             nama: peserta.nama,
@@ -2124,7 +2167,9 @@ app.post('/api/action', (req, res) => {
             noUndian: p.noUndian !== undefined ? p.noUndian : (idx + 1),
             partai: p.partai || `PARTAI ${p.partaiNumber || idx + 1}`,
             partaiNumber: p.partaiNumber !== undefined ? p.partaiNumber : (idx + 1),
-            pool: p.pool || `Pool A`,
+            pool: p.pool || p.poolName || `Pool A`,
+            poolName: p.poolName || p.pool || `Pool A`,
+            isFinalPool: Boolean(p.isFinalPool),
             gender: p.gender || 'Putra',
             usia: p.usia || 'Dewasa',
             nama: p.nama,
@@ -2451,8 +2496,15 @@ const setupStaticAndMiddleware = async () => {
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
+    const isHmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: !isHmrDisabled,
+        ws: isHmrDisabled ? false : undefined,
+        watch: isHmrDisabled ? null : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -2547,9 +2599,17 @@ const setupStaticAndMiddleware = async () => {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Pencak Silat Digital Scoring Server is listening on http://localhost:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`Pencak Silat Digital Scoring Server is listening on http://${HOST}:${PORT}`);
+  });
+
+  server.on('error', (err: any) => {
+    console.error('[Server] HTTP server error:', err);
+    process.exit(1);
   });
 };
 
-setupStaticAndMiddleware();
+setupStaticAndMiddleware().catch((err) => {
+  console.error('[Server] Fatal startup error:', err);
+  process.exit(1);
+});

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { TGRState, TGRPeserta } from '../types';
 import { playBeep } from '../utils/sound';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Key, Play, Pause, RefreshCw, AlertOctagon, Check, X, Shield, Lock, Unlock, HelpCircle, AlertCircle, Maximize2, Minimize2, Trophy, Timer } from 'lucide-react';
+import { groupSeniParticipantsByPool, isPesertaDisqualified } from '../utils/poolRankingUtils';
 
 interface TGRKetuaPanelProps {
   state: TGRState;
@@ -13,6 +14,18 @@ interface TGRKetuaPanelProps {
 
 export default function TGRKetuaPanel({ state, dispatch, onBack, theme }: TGRKetuaPanelProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [selectedPoolKey, setSelectedPoolKey] = useState<string>('ALL');
+
+  const poolGroups = useMemo(
+    () => groupSeniParticipantsByPool(state.pesertaList || [], state.jumlahJuri),
+    [state.pesertaList, state.jumlahJuri]
+  );
+
+  const visiblePoolGroups = useMemo(() => {
+    if (selectedPoolKey === 'ALL') return poolGroups;
+    const filtered = poolGroups.filter(g => g.poolKey === selectedPoolKey);
+    return filtered.length > 0 ? filtered : poolGroups;
+  }, [poolGroups, selectedPoolKey]);
 
   React.useEffect(() => {
     const handleFullscreenChange = () => {
@@ -255,72 +268,132 @@ export default function TGRKetuaPanel({ state, dispatch, onBack, theme }: TGRKet
       {/* Main Grid splits */}
       <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 p-4 gap-4 overflow-hidden z-10">
 
-        {/* Left column (4/12): Standings (Klasemen) List */}
+        {/* Left column (4/12): Standings (Klasemen Per Pool) List */}
         <section className="lg:col-span-4 flex flex-col gap-4 overflow-hidden">
           <div className="bg-slate-950 border border-slate-900 rounded-2xl p-4 flex flex-col h-full shadow-2xl overflow-hidden">
-            <h3 className="text-xs font-black font-sport tracking-widest text-amber-500 uppercase border-b border-slate-900 pb-2 mb-3 flex items-center gap-1.5">
-              <Trophy className="w-4 h-4 text-amber-500" />
-              KLASEMEN PERINGKAT & NILAI (SENI)
-            </h3>
+            <div className="border-b border-slate-900 pb-2 mb-3 flex items-center justify-between gap-2">
+              <h3 className="text-xs font-black font-sport tracking-widest text-amber-500 uppercase flex items-center gap-1.5">
+                <Trophy className="w-4 h-4 text-amber-500" />
+                KLASEMEN PER POOL (SENI)
+              </h3>
+              <span className="text-[10px] font-mono text-slate-400">
+                {poolGroups.length} Pool
+              </span>
+            </div>
 
-            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-              {[...state.pesertaList]
-                .sort((a, b) => (a.ranking || 99) - (b.ranking || 100))
-                .map((p) => {
-                  const isActive = p.id === state.activePesertaId;
-                  const hasFinalScore = p.finalScore !== undefined;
+            {poolGroups.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-2 border-b border-slate-900/70">
+                <button
+                  type="button"
+                  onClick={() => { playBeep('click'); setSelectedPoolKey('ALL'); }}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase whitespace-nowrap cursor-pointer transition-all ${
+                    selectedPoolKey === 'ALL'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  Semua Pool ({poolGroups.length})
+                </button>
+                {poolGroups.map((g) => (
+                  <button
+                    key={g.poolKey}
+                    type="button"
+                    onClick={() => { playBeep('click'); setSelectedPoolKey(g.poolKey); }}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold uppercase whitespace-nowrap cursor-pointer transition-all ${
+                      selectedPoolKey === g.poolKey
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                    }`}
+                  >
+                    {g.kategori} • {g.poolName}
+                  </button>
+                ))}
+              </div>
+            )}
 
-                  return (
-                    <div
-                      key={p.id}
-                      onClick={async () => {
-                        playBeep('click');
-                        await dispatch('TGR_SET_ACTIVE_PESERTA', { pesertaId: p.id });
-                      }}
-                      className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                        isActive
-                          ? 'bg-amber-950/40 border-amber-500 text-white shadow-md shadow-amber-950/25'
-                          : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:bg-slate-800/40'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        {/* Rank Badge */}
-                        <div className={`w-7 h-7 flex items-center justify-center rounded-full font-black text-xs ${
-                          p.ranking === 1 ? 'bg-amber-500 text-slate-950' :
-                          p.ranking === 2 ? 'bg-slate-400 text-slate-950' :
-                          p.ranking === 3 ? 'bg-amber-700 text-slate-950' :
-                          'bg-slate-800 text-slate-400'
-                        }`}>
-                          {p.ranking || '-'}
+            <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+              {visiblePoolGroups.length === 0 ? (
+                <div className="py-12 text-center text-slate-500 text-xs font-mono">
+                  Belum ada peserta seni terdaftar.
+                </div>
+              ) : (
+                visiblePoolGroups.map((grp) => (
+                  <div key={grp.poolKey} className="space-y-2">
+                    <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-black font-mono uppercase text-amber-400 truncate">
+                          {grp.kategori} • {grp.gender} • {grp.usia}
                         </div>
-
-                        <div>
-                          <div className="text-[8px] font-mono uppercase text-amber-500/80 font-bold">
-                            {p.kategori} | NO. {p.noUrut}
-                          </div>
-                          <div className="text-xs font-black uppercase text-white truncate max-w-[8rem]">
-                            {p.nama}
-                          </div>
-                          <div className="text-[8px] font-mono uppercase text-slate-400">
-                            {p.kontingen}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="text-right flex items-center gap-1.5">
-                        {p.isLocked && <Lock className="w-3 h-3 text-amber-500" />}
-                        <div>
-                          <div className="text-xs font-black font-sport text-amber-400">
-                            {hasFinalScore ? p.finalScore?.toFixed(3) : '⏳'}
-                          </div>
-                          <div className="text-[7px] font-mono text-slate-500 uppercase">
-                            {p.decisions.includes('Diskualifikasi') ? 'DISQ' : 'Score'}
-                          </div>
+                        <div className="text-[11px] font-black uppercase text-white">
+                          {grp.poolName}
                         </div>
                       </div>
+                      <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+                        {grp.scoredCount}/{grp.totalCount} Nilai
+                      </span>
                     </div>
-                  );
-                })}
+
+                    {grp.pesertaList.map((p) => {
+                      const isActive = p.id === state.activePesertaId;
+                      const hasFinalScore = p.finalScore !== undefined;
+                      const isDisq = isPesertaDisqualified(p);
+                      const poolRank = p.rankingInPool ?? p.ranking;
+
+                      return (
+                        <div
+                          key={p.id}
+                          onClick={async () => {
+                            playBeep('click');
+                            await dispatch('TGR_SET_ACTIVE_PESERTA', { pesertaId: p.id });
+                          }}
+                          className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
+                            isActive
+                              ? 'bg-amber-950/40 border-amber-500 text-white shadow-md shadow-amber-950/25'
+                              : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:bg-slate-800/40'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            {/* Per-Pool Rank Badge */}
+                            <div className={`w-7 h-7 shrink-0 flex items-center justify-center rounded-lg font-black font-mono tabular-nums text-xs ${
+                              isDisq ? 'bg-red-950 text-red-400 border border-red-500/40' :
+                              poolRank === 1 ? 'bg-amber-500 text-slate-950' :
+                              poolRank === 2 ? 'bg-slate-300 text-slate-950' :
+                              poolRank === 3 ? 'bg-amber-700 text-white' :
+                              'bg-slate-800 text-slate-400'
+                            }`}>
+                              {isDisq ? 'DQ' : (poolRank || '-')}
+                            </div>
+
+                            <div className="min-w-0">
+                              <div className="text-[9px] font-mono uppercase text-amber-500/80 font-bold truncate">
+                                {grp.poolName} | UNDIAN #{p.noUndian || p.noUrut}
+                              </div>
+                              <div className="text-xs font-black uppercase text-white truncate max-w-[10rem]">
+                                {p.nama}
+                              </div>
+                              <div className="text-[9px] font-mono uppercase text-slate-400 truncate">
+                                {p.kontingen}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-right flex items-center gap-1.5 shrink-0">
+                            {p.isLocked && <Lock className="w-3 h-3 text-amber-500" />}
+                            <div>
+                              <div className="text-xs font-black font-mono tabular-nums text-amber-400">
+                                {hasFinalScore ? p.finalScore?.toFixed(3) : '—'}
+                              </div>
+                              <div className="text-[8px] font-mono text-slate-500 uppercase">
+                                {isDisq ? 'DISQ' : poolRank ? `Rank #${poolRank}` : 'Menunggu'}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </section>

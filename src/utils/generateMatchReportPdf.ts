@@ -5,6 +5,13 @@
 
 import { jsPDF } from 'jspdf';
 import { MatchState, MatchHistory } from '../types';
+import {
+  compareSeniPesertaIPSI,
+  getSeniCategoryKey,
+  groupSeniParticipantsByPool,
+  isPesertaDisqualified,
+  normalizePoolLabel
+} from './poolRankingUtils';
 
 export function generateMatchReportPdf(state: MatchState, histories: MatchHistory[] = []): void {
   const doc = new jsPDF('p', 'mm', 'a4');
@@ -789,83 +796,113 @@ export function createAllMatchesReportPdfDoc(options: AllMatchesReportOptions): 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
       doc.setTextColor(255, 255, 255);
-      doc.text('Rank', 15, y + 4.8);
-      doc.text('No. Undian', 28, y + 4.8);
-      doc.text('Nama Peserta / Tim', 48, y + 4.8);
+      doc.text('Rank Pool', 15, y + 4.8);
+      doc.text('Undian', 34, y + 4.8);
+      doc.text('Nama Peserta / Tim', 50, y + 4.8);
       doc.text('Kontingen', 115, y + 4.8);
-      doc.text('Kategori', 160, y + 4.8);
-      doc.text('Waktu', 200, y + 4.8);
+      doc.text('Kategori & Pool', 158, y + 4.8);
+      doc.text('Waktu', 202, y + 4.8);
       doc.text('Hukuman', 222, y + 4.8);
-      doc.text('Nilai Akhir', 248, y + 4.8);
-      doc.text('Keterangan', 270, y + 4.8);
+      doc.text('Nilai Akhir', 246, y + 4.8);
+      doc.text('Keterangan', 268, y + 4.8);
     };
 
-    renderSeniTableHeader(curY);
-    curY += 7;
+    const seniPoolGroups = groupSeniParticipantsByPool(pesertaSeniList, tgrState?.jumlahJuri || 5);
 
-    // Sort Seni participants by final score descending
-    const sortedSeni = [...pesertaSeniList].sort((a, b) => (b.finalScore || 0) - (a.finalScore || 0));
-
-    sortedSeni.forEach((p, sIdx) => {
-      if (curY > pageHeight - 25) {
+    seniPoolGroups.forEach((poolGroup) => {
+      if (curY > pageHeight - 38) {
         doc.addPage();
-        drawPageDecoration('REKAPITULASI KATEGORI SENI (LANJUTAN)', doc.getNumberOfPages());
+        drawPageDecoration('REKAPITULASI KATEGORI SENI PER POOL (LANJUTAN)', doc.getNumberOfPages());
         curY = 32;
-        renderSeniTableHeader(curY);
-        curY += 7;
       }
 
-      if (sIdx % 2 === 0) {
-        doc.setFillColor(248, 250, 252);
-        doc.rect(12, curY, pageWidth - 24, 6.2, 'F');
-      }
-
-      doc.setDrawColor(226, 232, 240);
-      doc.line(12, curY + 6.2, pageWidth - 12, curY + 6.2);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
-      doc.setTextColor(51, 65, 85);
-      doc.text((sIdx + 1).toString(), 15, curY + 4.3);
-      doc.text(p.noUndian || (sIdx + 1).toString(), 28, curY + 4.3);
-
+      // Pool Banner
+      doc.setFillColor(241, 245, 249);
+      doc.setDrawColor(203, 213, 225);
+      doc.rect(12, curY, pageWidth - 24, 6.5, 'FD');
       doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
       doc.setTextColor(15, 23, 42);
-      const pName = p.nama || '-';
-      doc.text(pName.length > 32 ? pName.substring(0, 30) + '..' : pName, 48, curY + 4.3);
+      doc.text(
+        `${poolGroup.kategori.toUpperCase()} • ${poolGroup.gender.toUpperCase()} • ${poolGroup.usia.toUpperCase()} — ${poolGroup.poolName.toUpperCase()} (${poolGroup.scoredCount}/${poolGroup.totalCount} Selesai)`,
+        15,
+        curY + 4.5
+      );
+      curY += 7;
 
-      doc.setFont('helvetica', 'normal');
-      doc.text(p.kontingen || '-', 115, curY + 4.3);
-      doc.text(p.kategori || 'Seni Tunggal', 160, curY + 4.3);
-      doc.text(p.waktuTampil ? `${p.waktuTampil} s` : '-', 200, curY + 4.3);
+      renderSeniTableHeader(curY);
+      curY += 7;
 
-      doc.setTextColor(220, 38, 38);
-      doc.text(p.deductions ? `-${p.deductions.toFixed(2)}` : '0.00', 222, curY + 4.3);
+      poolGroup.pesertaList.forEach((p: any, sIdx: number) => {
+        if (curY > pageHeight - 25) {
+          doc.addPage();
+          drawPageDecoration('REKAPITULASI KATEGORI SENI PER POOL (LANJUTAN)', doc.getNumberOfPages());
+          curY = 32;
+          renderSeniTableHeader(curY);
+          curY += 7;
+        }
 
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(5, 150, 105);
-      doc.text(p.finalScore ? p.finalScore.toFixed(3) : '0.000', 248, curY + 4.3);
+        if (sIdx % 2 === 0) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(12, curY, pageWidth - 24, 6.2, 'F');
+        }
 
-      // Medals tag
-      doc.setFont('helvetica', 'bold');
-      if (sIdx === 0 && p.finalScore > 0) {
-        doc.setTextColor(217, 119, 6);
-        doc.text('EMAS (Juara 1)', 270, curY + 4.3);
-      } else if (sIdx === 1 && p.finalScore > 0) {
-        doc.setTextColor(100, 116, 139);
-        doc.text('PERAK (Juara 2)', 270, curY + 4.3);
-      } else if (sIdx === 2 && p.finalScore > 0) {
-        doc.setTextColor(180, 83, 9);
-        doc.text('PERUNGGU (3)', 270, curY + 4.3);
-      } else {
-        doc.setTextColor(148, 163, 184);
-        doc.text('-', 270, curY + 4.3);
-      }
+        doc.setDrawColor(226, 232, 240);
+        doc.line(12, curY + 6.2, pageWidth - 12, curY + 6.2);
 
-      curY += 6.2;
+        const rankInPool = p.rankingInPool ?? p.ranking;
+        const isDisq = isPesertaDisqualified(p);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(51, 65, 85);
+        doc.text(isDisq ? 'DISQ' : rankInPool ? `#${rankInPool}` : '-', 15, curY + 4.3);
+
+        doc.setFont('helvetica', 'normal');
+        doc.text(String(p.noUndian || p.noUrut || (sIdx + 1)), 34, curY + 4.3);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(15, 23, 42);
+        const pName = p.nama || '-';
+        doc.text(pName.length > 32 ? pName.substring(0, 30) + '..' : pName, 50, curY + 4.3);
+
+        doc.setFont('helvetica', 'normal');
+        doc.text((p.kontingen || '-').slice(0, 22), 115, curY + 4.3);
+        doc.text(`${p.kategori || 'Tunggal'} (${poolGroup.poolName})`.slice(0, 24), 158, curY + 4.3);
+        doc.text(p.waktuTampil ? `${p.waktuTampil} s` : '-', 202, curY + 4.3);
+
+        doc.setTextColor(220, 38, 38);
+        doc.text(p.deductions ? `-${p.deductions.toFixed(2)}` : '0.00', 222, curY + 4.3);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(5, 150, 105);
+        doc.text(p.finalScore !== undefined ? p.finalScore.toFixed(3) : '-', 246, curY + 4.3);
+
+        doc.setFont('helvetica', 'bold');
+        if (isDisq) {
+          doc.setTextColor(220, 38, 38);
+          doc.text('DISKUALIFIKASI', 268, curY + 4.3);
+        } else if (rankInPool === 1 && p.finalScore !== undefined) {
+          doc.setTextColor(217, 119, 6);
+          doc.text('EMAS (Juara 1)', 268, curY + 4.3);
+        } else if (rankInPool === 2 && p.finalScore !== undefined) {
+          doc.setTextColor(100, 116, 139);
+          doc.text('PERAK (Juara 2)', 268, curY + 4.3);
+        } else if (rankInPool === 3 && p.finalScore !== undefined) {
+          doc.setTextColor(180, 83, 9);
+          doc.text('PERUNGGU (3)', 268, curY + 4.3);
+        } else {
+          doc.setTextColor(148, 163, 184);
+          doc.text(rankInPool ? `Peringkat ${rankInPool}` : '-', 268, curY + 4.3);
+        }
+
+        curY += 6.2;
+      });
+
+      curY += 5;
     });
 
-    curY += 8;
+    curY += 3;
   }
 
   // ----------------------------------------------------
@@ -923,12 +960,43 @@ export function createAllMatchesReportPdfDoc(options: AllMatchesReportOptions): 
     }
   });
 
-  // From Seni participants top 3
+  // From Seni participants top 3 per Pool (respecting Pool Final if present)
   if (pesertaSeniList.length > 0) {
-    const sortedSeni = [...pesertaSeniList].sort((a, b) => (b.finalScore || 0) - (a.finalScore || 0));
-    if (sortedSeni[0] && sortedSeni[0].finalScore > 0) getOrCreate(sortedSeni[0].kontingen).emas += 1;
-    if (sortedSeni[1] && sortedSeni[1].finalScore > 0) getOrCreate(sortedSeni[1].kontingen).perak += 1;
-    if (sortedSeni[2] && sortedSeni[2].finalScore > 0) getOrCreate(sortedSeni[2].kontingen).perunggu += 1;
+    const jCount = tgrState?.jumlahJuri || 5;
+    const byCat = new Map<string, any[]>();
+    pesertaSeniList.forEach((p: any) => {
+      const k = getSeniCategoryKey(p);
+      if (!byCat.has(k)) byCat.set(k, []);
+      byCat.get(k)!.push(p);
+    });
+
+    byCat.forEach((catList) => {
+      const finalScored = catList.filter(
+        (p: any) => (p.isFinalPool || normalizePoolLabel(p).toLowerCase().includes('final')) && p.finalScore !== undefined
+      );
+
+      const awardPools: any[][] = [];
+      if (finalScored.length > 0) {
+        awardPools.push(finalScored);
+      } else {
+        const poolMap = new Map<string, any[]>();
+        catList.forEach((p: any) => {
+          const pLabel = normalizePoolLabel(p);
+          if (!poolMap.has(pLabel)) poolMap.set(pLabel, []);
+          poolMap.get(pLabel)!.push(p);
+        });
+        poolMap.forEach((arr) => awardPools.push(arr));
+      }
+
+      awardPools.forEach((poolArr) => {
+        const sortedPool = poolArr
+          .filter((p: any) => !isPesertaDisqualified(p) && p.finalScore !== undefined)
+          .sort((a: any, b: any) => compareSeniPesertaIPSI(a, b, jCount));
+        if (sortedPool[0]) getOrCreate(sortedPool[0].kontingen).emas += 1;
+        if (sortedPool[1]) getOrCreate(sortedPool[1].kontingen).perak += 1;
+        if (sortedPool[2]) getOrCreate(sortedPool[2].kontingen).perunggu += 1;
+      });
+    });
   }
 
   // Calculate totals and sort

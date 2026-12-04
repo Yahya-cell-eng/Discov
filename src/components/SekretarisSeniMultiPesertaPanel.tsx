@@ -15,6 +15,7 @@ import { TGRState, TGRPeserta, TGRPartaiPool, MatchState } from '../types';
 import { playBeep } from '../utils/sound';
 import { jsPDF } from 'jspdf';
 import safeHtml2canvas from '../utils/safeHtml2canvas';
+import { isPesertaDisqualified } from '../utils/poolRankingUtils';
 
 interface SekretarisSeniMultiPesertaPanelProps {
   tgrState: TGRState;
@@ -444,7 +445,12 @@ export default function SekretarisSeniMultiPesertaPanel({
       doc.setFont("helvetica", "normal");
       grp.pesertaList.forEach((p, pIdx) => {
         const scoreStr = p.finalScore !== undefined ? p.finalScore.toFixed(3) : '-';
-        const rankStr = p.ranking !== undefined ? `Peringkat ${p.ranking}` : '-';
+        const poolRank = p.rankingInPool ?? p.rankingInPartai ?? p.ranking;
+        const rankStr = isPesertaDisqualified(p)
+          ? 'DISQ'
+          : poolRank !== undefined
+            ? `Peringkat ${poolRank}`
+            : '-';
         const penStr = p.deductions ? p.deductions.toFixed(3) : '0.000';
 
         doc.text(String(p.noUndian || pIdx + 1), 22, startY);
@@ -868,22 +874,34 @@ export default function SekretarisSeniMultiPesertaPanel({
 
                               {/* Ranking in Pool */}
                               <td className="py-2 px-2 text-center">
-                                {p.ranking !== undefined ? (
-                                  <span className={`px-2 py-0.5 rounded text-[10px] font-black font-mono inline-flex items-center gap-1 ${
-                                    p.ranking === 1
-                                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
-                                      : p.ranking === 2
-                                      ? 'bg-slate-400/20 text-slate-300 border border-slate-400/50'
-                                      : p.ranking === 3
-                                      ? 'bg-orange-600/20 text-orange-400 border border-orange-600/50'
-                                      : 'bg-slate-800 text-slate-400'
-                                  }`}>
-                                    {p.ranking === 1 && <Award className="w-3 h-3 text-amber-400" />}
-                                    Juara {p.ranking}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-600 font-mono">-</span>
-                                )}
+                                {(() => {
+                                  const poolRank = p.rankingInPool ?? p.rankingInPartai ?? p.ranking;
+                                  const isDisq = isPesertaDisqualified(p);
+                                  if (isDisq) {
+                                    return (
+                                      <span className="px-2 py-0.5 rounded text-[10px] font-black font-mono bg-red-950/60 text-red-400 border border-red-500/40">
+                                        DISQ
+                                      </span>
+                                    );
+                                  }
+                                  if (poolRank !== undefined) {
+                                    return (
+                                      <span className={`px-2 py-0.5 rounded text-[10px] font-black font-mono inline-flex items-center gap-1 ${
+                                        poolRank === 1
+                                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                                          : poolRank === 2
+                                          ? 'bg-slate-400/20 text-slate-300 border border-slate-400/50'
+                                          : poolRank === 3
+                                          ? 'bg-orange-600/20 text-orange-400 border border-orange-600/50'
+                                          : 'bg-slate-800 text-slate-400'
+                                      }`}>
+                                        {poolRank === 1 && <Award className="w-3 h-3 text-amber-400" />}
+                                        Juara {poolRank}
+                                      </span>
+                                    );
+                                  }
+                                  return <span className="text-slate-600 font-mono">-</span>;
+                                })()}
                               </td>
 
                               {/* Action controls */}

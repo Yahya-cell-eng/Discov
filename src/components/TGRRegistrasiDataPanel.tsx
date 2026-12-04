@@ -1072,9 +1072,14 @@ export default function TGRRegistrasiDataPanel({ theme, state, dispatch, onClose
       doc.text((ath.pool || 'Pool A').toUpperCase(), rx + 2, currentY + 4.5); rx += colPool;
       doc.text(ath.kelas.slice(0, 16), rx + 2, currentY + 4.5); rx += colKategori;
       
-      // Match with live arena score if any
-      const liveP = state.pesertaList.find(p => p.nama.toLowerCase() === ath.nama.toLowerCase() || p.id === ath.id);
-      const rankText = liveP?.rankingInPool ? `Juara ${liveP.rankingInPool}` : liveP?.ranking ? `Peringkat ${liveP.ranking}` : '—';
+      // Match with live arena score scoped by ID or (nama + pool)
+      const athPool = (ath.pool || 'Pool A').trim().toLowerCase();
+      const liveP = state.pesertaList.find(
+        p => p.id === ath.id || (p.nama.toLowerCase() === ath.nama.toLowerCase() && (p.pool || p.poolName || 'Pool A').trim().toLowerCase() === athPool)
+      );
+      const rankVal = liveP?.rankingInPool ?? liveP?.ranking;
+      const isDisq = Array.isArray(liveP?.decisions) && liveP.decisions.includes('Diskualifikasi');
+      const rankText = isDisq ? 'DISQ' : rankVal ? `Juara ${rankVal}` : '—';
       doc.setFont('helvetica', 'bold');
       doc.text(rankText, rx + 2, currentY + 4.5);
 
@@ -1667,8 +1672,11 @@ export default function TGRRegistrasiDataPanel({ theme, state, dispatch, onClose
                           </thead>
                           <tbody className="divide-y divide-slate-900">
                             {poolFilteredAthletes.map((ath, idx) => {
-                              const liveP = state.pesertaList.find(p => p.nama.toLowerCase() === ath.nama.toLowerCase() || p.id === ath.id);
-                              const rankInPool = liveP?.rankingInPool || (liveP?.ranking);
+                              const athPool = (ath.pool || 'Pool A').trim().toLowerCase();
+                              const liveP = state.pesertaList.find(
+                                p => p.id === ath.id || (p.nama.toLowerCase() === ath.nama.toLowerCase() && (p.pool || p.poolName || 'Pool A').trim().toLowerCase() === athPool)
+                              );
+                              const rankInPool = liveP?.rankingInPool ?? liveP?.ranking;
                               const isPodium = rankInPool && rankInPool <= 3;
 
                               return (

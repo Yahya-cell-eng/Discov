@@ -35,6 +35,26 @@ export interface DewanPenaltyCorner {
   disqualified: boolean;
 }
 
+export interface CornerTechniqueStats {
+  pukulan: number;
+  tendangan: number;
+  jatuhan: number;
+  poinPukulan: number;
+  poinTendangan: number;
+  poinJatuhan: number;
+  penalti: number;
+}
+
+export interface MatchTechniqueDetail {
+  merah: CornerTechniqueStats;
+  biru: CornerTechniqueStats;
+  perBabak: {
+    babak: number;
+    pukulan: number;
+    tendangan: number;
+  }[];
+}
+
 export interface MatchHistory {
   id: string;
   namaEvent: string;
@@ -47,6 +67,9 @@ export interface MatchHistory {
   skorAkhirMerah: number;
   skorAkhirBiru: number;
   tanggal: string;
+  arenaId?: string;
+  gelanggang?: string;
+  detailTeknik?: MatchTechniqueDetail;
 }
 
 export interface BaganMatch {

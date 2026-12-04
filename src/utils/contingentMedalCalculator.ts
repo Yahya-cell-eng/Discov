@@ -5,6 +5,7 @@
 
 import * as XLSX from 'xlsx';
 import { MatchHistory, TGRPeserta, MatchState, BaganCategory, BaganMatch, GelanggangInfo } from '../types';
+import { compareSeniPesertaIPSI, getSeniCategoryKey, isPesertaDisqualified, normalizePoolLabel } from './poolRankingUtils';
 
 export interface ContingentAthlete {
   id: string;
@@ -342,7 +343,10 @@ export function calculateContingentMedals({
   // 7. Calculate Medals from Tanding Brackets & Match Histories
   // A. Process Bracket Categories (Bagan)
   baganCategories.forEach(cat => {
-    const catName = cat.name || `Tanding ${cat.kelas || ''} (${cat.gender || ''})`.trim();
+    const baseName = cat.name || `Tanding ${cat.kelas || ''} (${cat.gender || ''})`.trim();
+    const catName = cat.pool && !baseName.toLowerCase().includes(cat.pool.toLowerCase())
+      ? `${baseName} - ${cat.pool}`
+      : baseName;
     const catKey = `TANDING_${cat.id || catName}`;
 
     if (!categoryGroupsMap[catKey]) {
@@ -518,34 +522,86 @@ export function calculateContingentMedals({
     }
   });
 
-  // 8. Calculate Medals from Completed Seni (TGR) Participants
-  const seniByCategory: Record<string, TGRPeserta[]> = {};
+  // 8. Calculate Medals from Completed Seni (TGR) Participants (Per Pool / Per Category)
+  const seniByCategoryGroup: Record<string, TGRPeserta[]> = {};
   combinedSeni.forEach(p => {
-    const k = (p.kategori || 'Tunggal').toUpperCase().trim();
-    if (!seniByCategory[k]) seniByCategory[k] = [];
-    seniByCategory[k].push(p);
+    const k = getSeniCategoryKey(p);
+    if (!seniByCategoryGroup[k]) seniByCategoryGroup[k] = [];
+    seniByCategoryGroup[k].push(p);
   });
 
-  Object.entries(seniByCategory).forEach(([katName, pList]) => {
-    const sorted = [...pList].sort((a, b) => (b.finalScore || 0) - (a.finalScore || 0));
-    const catKey = `SENI_${katName}`;
+  const seniMedalBuckets: Array<{
+    catKey: string;
+    displayName: string;
+    kategoriName: string;
+    participants: TGRPeserta[];
+  }> = [];
+
+  Object.entries(seniByCategoryGroup).forEach(([catGroupKey, pList]) => {
+    const firstP = pList[0];
+    const kategoriName = (firstP?.kategori || 'Tunggal').trim();
+    const usiaName = (firstP?.usia || 'Dewasa').trim();
+    const genderName = (firstP?.gender || 'Putra').trim();
+
+    // Check if this (kategori, usia, gender) already has scored Pool Final participants
+    const finalPoolScored = pList.filter(
+      p => (p.isFinalPool || normalizePoolLabel(p).toLowerCase().includes('final')) && p.finalScore !== undefined
+    );
+
+    if (finalPoolScored.length > 0) {
+      seniMedalBuckets.push({
+        catKey: `SENI_${catGroupKey}__POOL_FINAL`,
+        displayName: `SENI - ${kategoriName.toUpperCase()} ${genderName.toUpperCase()} ${usiaName.toUpperCase()} (POOL FINAL)`,
+        kategoriName,
+        participants: finalPoolScored
+      });
+      return;
+    }
+
+    // Otherwise award medals per Pool inside this (kategori, usia, gender)
+    const byPool: Record<string, TGRPeserta[]> = {};
+    pList.forEach(p => {
+      const poolLabel = normalizePoolLabel(p);
+      if (!byPool[poolLabel]) byPool[poolLabel] = [];
+      byPool[poolLabel].push(p);
+    });
+
+    const poolEntries = Object.entries(byPool);
+    const hasMultiplePools = poolEntries.length > 1;
+
+    poolEntries.forEach(([poolLabel, poolParticipants]) => {
+      seniMedalBuckets.push({
+        catKey: `SENI_${catGroupKey}__${poolLabel.toUpperCase()}`,
+        displayName: hasMultiplePools || poolLabel.toLowerCase() !== 'pool a'
+          ? `SENI - ${kategoriName.toUpperCase()} ${genderName.toUpperCase()} ${usiaName.toUpperCase()} (${poolLabel.toUpperCase()})`
+          : `SENI - ${kategoriName.toUpperCase()} ${genderName.toUpperCase()} ${usiaName.toUpperCase()} (${poolLabel.toUpperCase()})`,
+        kategoriName,
+        participants: poolParticipants
+      });
+    });
+  });
+
+  seniMedalBuckets.forEach(({ catKey, displayName, kategoriName, participants }) => {
+    const eligible = participants.filter(p => !isPesertaDisqualified(p) && p.finalScore !== undefined);
+    const sorted = [...eligible].sort((a, b) => compareSeniPesertaIPSI(a, b));
+    if (sorted.length === 0) return;
 
     if (!categoryGroupsMap[catKey]) {
       categoryGroupsMap[catKey] = {
         categoryKey: catKey,
-        categoryName: `SENI - ${katName}`,
+        categoryName: displayName,
         type: 'SENI',
         bronzeWinners: []
       };
     }
 
-    const katLower = katName.toLowerCase();
+    const katLower = kategoriName.toLowerCase();
     let katGroup: 'tunggal' | 'ganda' | 'regu' | 'bebas' = 'tunggal';
     if (katLower.includes('ganda')) katGroup = 'ganda';
     else if (katLower.includes('regu')) katGroup = 'regu';
     else if (katLower.includes('bebas') || katLower.includes('solo')) katGroup = 'bebas';
 
-    // Rank 1: Gold 🥇
+    // Rank 1: Gold
     if (sorted[0] && sorted[0].kontingen) {
       const p = sorted[0];
       const rec = getOrCreate(p.kontingen);
@@ -553,7 +609,7 @@ export function calculateContingentMedals({
       rec.byCategory[katGroup].gold += 1;
       const scoreStr = `Nilai ${p.finalScore != null ? p.finalScore.toFixed(3) : '-'}`;
       rec.medalists.push({
-        category: `SENI - ${katName}`,
+        category: displayName,
         atletNama: p.nama,
         kontingen: p.kontingen.toUpperCase(),
         medalType: 'gold',
@@ -567,7 +623,7 @@ export function calculateContingentMedals({
       };
     }
 
-    // Rank 2: Silver 🥈
+    // Rank 2: Silver
     if (sorted[1] && sorted[1].kontingen) {
       const p = sorted[1];
       const rec = getOrCreate(p.kontingen);
@@ -575,7 +631,7 @@ export function calculateContingentMedals({
       rec.byCategory[katGroup].silver += 1;
       const scoreStr = `Nilai ${p.finalScore != null ? p.finalScore.toFixed(3) : '-'}`;
       rec.medalists.push({
-        category: `SENI - ${katName}`,
+        category: displayName,
         atletNama: p.nama,
         kontingen: p.kontingen.toUpperCase(),
         medalType: 'silver',
@@ -589,7 +645,7 @@ export function calculateContingentMedals({
       };
     }
 
-    // Rank 3: Bronze 🥉
+    // Rank 3: Bronze
     if (sorted[2] && sorted[2].kontingen) {
       const p = sorted[2];
       const rec = getOrCreate(p.kontingen);
@@ -597,7 +653,7 @@ export function calculateContingentMedals({
       rec.byCategory[katGroup].bronze += 1;
       const scoreStr = `Nilai ${p.finalScore != null ? p.finalScore.toFixed(3) : '-'}`;
       rec.medalists.push({
-        category: `SENI - ${katName}`,
+        category: displayName,
         atletNama: p.nama,
         kontingen: p.kontingen.toUpperCase(),
         medalType: 'bronze',

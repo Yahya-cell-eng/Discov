@@ -481,14 +481,17 @@ export default function PortalSekretarisJadwalModal({
         if (isLive || p.status === 'Sedang Tampil') status = 'live';
         else if (p.status === 'Sudah Menilai' || p.finalScore !== undefined) status = 'selesai';
 
+        const poolLabel = p.pool || p.poolName || 'Pool A';
+        const poolRank = p.rankingInPool ?? p.ranking;
+
         let scoreText = '-';
         if (p.finalScore !== undefined) {
-          scoreText = `Skor: ${p.finalScore.toFixed(3)}${p.ranking ? ` (#${p.ranking})` : ''}`;
+          scoreText = `Skor: ${p.finalScore.toFixed(3)}${poolRank ? ` (#${poolRank} ${poolLabel})` : ''}`;
         }
 
-        let poolNote = p.poolName || '';
-        if (p.isFinalPool) {
-          poolNote = '🏆 POOL FINAL (Perebutan Medali)';
+        let poolNote = poolLabel;
+        if (p.isFinalPool || poolLabel.toLowerCase().includes('final')) {
+          poolNote = 'POOL FINAL (Perebutan Medali)';
         }
 
         list.push({
@@ -496,8 +499,8 @@ export default function PortalSekretarisJadwalModal({
           type: 'seni',
           orderNumber: orderNum,
           partaiLabel: `Partai ${orderNum} (Seni)`,
-          categoryName: `[SENI TGR] ${p.kategori}`,
-          genderOrDetail: p.kategori,
+          categoryName: `[SENI TGR] ${p.kategori} (${poolLabel})`,
+          genderOrDetail: `${p.kategori}${p.gender ? ` • ${p.gender}` : ''}${p.usia ? ` • ${p.usia}` : ''}`,
           roundOrJurus: p.kategori,
           party1Name: p.nama,
           party1Kontingen: p.kontingen,
@@ -506,7 +509,7 @@ export default function PortalSekretarisJadwalModal({
           status,
           winnerOrScore: scoreText,
           progressionNote: poolNote,
-          ranking: p.ranking,
+          ranking: poolRank,
           rawSeni: p
         });
       });

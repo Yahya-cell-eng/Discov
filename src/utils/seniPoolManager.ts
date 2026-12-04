@@ -5,6 +5,7 @@
 
 import { TGRPeserta, TGRPartaiPool } from '../types';
 import { separateSeniByContingent } from './contingentDrawing';
+import { compareSeniPesertaIPSI, getSeniPoolGroupKey, isPesertaDisqualified } from './poolRankingUtils';
 
 export interface SeniPoolGroup {
   poolName: string; // e.g. "Pool A", "Pool B", "Final"
@@ -136,23 +137,20 @@ export function createFinalPoolFromQualifiers(
   topN: number = 2,
   finalPartaiNum?: number
 ): { finalPool: SeniPoolGroup; newParticipants: TGRPeserta[] } {
-  // Sort each pool's participants by ranking or finalScore descending
+  // Group strictly by (Kategori + Usia + Gender + Pool) so unrelated pools never collide
   const poolMap = new Map<string, TGRPeserta[]>();
   currentPesertaList.forEach(p => {
-    const pool = p.pool || 'Pool A';
-    if (!poolMap.has(pool)) poolMap.set(pool, []);
-    poolMap.get(pool)!.push(p);
+    const key = getSeniPoolGroupKey(p);
+    if (!poolMap.has(key)) poolMap.set(key, []);
+    poolMap.get(key)!.push(p);
   });
 
   const qualifiers: TGRPeserta[] = [];
 
-  poolMap.forEach((pList, poolName) => {
-    // Sort by finalScore desc or ranking asc
-    const sorted = [...pList].sort((a, b) => {
-      const scoreA = a.finalScore ?? -1;
-      const scoreB = b.finalScore ?? -1;
-      return scoreB - scoreA;
-    });
+  poolMap.forEach((pList) => {
+    const eligible = pList.filter(p => !isPesertaDisqualified(p));
+    const source = eligible.length > 0 ? eligible : pList;
+    const sorted = [...source].sort((a, b) => compareSeniPesertaIPSI(a, b));
 
     const top = sorted.slice(0, topN);
     top.forEach(t => qualifiers.push(t));
@@ -168,12 +166,15 @@ export function createFinalPoolFromQualifiers(
     partai: partaiLabel,
     partaiNumber,
     pool: 'Pool Final',
+    poolName: 'Pool Final',
+    isFinalPool: true,
     noUndian: idx + 1,
     status: 'Belum Menilai',
     scores: {},
     kebenaranScores: {},
     finalScore: undefined,
     ranking: undefined,
+    rankingInPool: undefined,
     rankingInPartai: undefined
   }));
 

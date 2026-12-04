@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { MatchState, MatchHistory, JuriHit, ScoreBreakdown, DewanPenaltyCorner, BaganCategory, BaganMatch, TGRState, TGRPeserta, GelanggangInfo, ArenaSummary } from '../src/types.ts';
+import type { MatchState, MatchHistory, JuriHit, ScoreBreakdown, DewanPenaltyCorner, BaganCategory, BaganMatch, TGRState, TGRPeserta, GelanggangInfo, ArenaSummary, CornerTechniqueStats, MatchTechniqueDetail } from '../src/types.ts';
+import { compareSeniPesertaIPSI, recalculateSeniPoolRankingsInPlace } from '../src/utils/poolRankingUtils.ts';
 
 export interface ArenaContainer {
   info: GelanggangInfo;
@@ -155,90 +156,14 @@ export const recalculateArenaTGRScores = (arena: ArenaContainer) => {
     }
   });
 
-  const getKebenaranSum = (p: TGRPeserta) => {
-    const kebArr = Object.entries(p.kebenaranScores)
-      .filter(([key]) => {
-        const jNum = parseInt(key.replace('juri', ''));
-        return jNum >= 1 && jNum <= JCount;
-      })
-      .map(([_, v]) => v);
-    return kebArr.reduce((sum, v) => sum + v, 0);
-  };
-
-  const getStdDev = (p: TGRPeserta) => {
-    const scoresArr = Object.entries(p.scores)
-      .filter(([key]) => {
-        const jNum = parseInt(key.replace('juri', ''));
-        return jNum >= 1 && jNum <= JCount;
-      })
-      .map(([_, val]) => val);
-    return getStandardDeviation(scoresArr);
-  };
-
-  const comparePeserta = (a: TGRPeserta, b: TGRPeserta) => {
-    if (b.finalScore! !== a.finalScore!) {
-      return b.finalScore! - a.finalScore!;
-    }
-    const kebA = getKebenaranSum(a);
-    const kebB = getKebenaranSum(b);
-    if (kebB !== kebA) return kebB - kebA;
-
-    const penaltyA = a.deductions || 0;
-    const penaltyB = b.deductions || 0;
-    if (penaltyA !== penaltyB) return penaltyA - penaltyB;
-
-    const diffA = Math.abs((a.waktuTampil || 0) - 180);
-    const diffB = Math.abs((b.waktuTampil || 0) - 180);
-    if (diffA !== diffB) return diffA - diffB;
-
-    const stdDevA = getStdDev(a);
-    const stdDevB = getStdDev(b);
-    if (stdDevA !== stdDevB) return stdDevA - stdDevB;
-
-    const decA = a.dewanDecisionScore || 0;
-    const decB = b.dewanDecisionScore || 0;
-    return decB - decA;
-  };
-
-  const rankedPeserta = [...tgrState.pesertaList]
-    .filter(p => p.finalScore !== undefined)
-    .sort(comparePeserta);
-
-  tgrState.pesertaList.forEach(peserta => {
-    if (peserta.finalScore !== undefined) {
-      const idx = rankedPeserta.findIndex(rp => rp.id === peserta.id);
-      peserta.ranking = idx + 1;
-    } else {
-      delete peserta.ranking;
-    }
-  });
-
-  const uniquePools = Array.from(new Set(tgrState.pesertaList.map(p => p.pool || p.poolName || 'Pool A')));
-  uniquePools.forEach(poolName => {
-    const poolAthletes = tgrState.pesertaList
-      .filter(p => (p.pool || p.poolName || 'Pool A') === poolName && p.finalScore !== undefined)
-      .sort(comparePeserta);
-
-    poolAthletes.forEach((p, idx) => {
-      const target = tgrState.pesertaList.find(item => item.id === p.id);
-      if (target) {
-        target.rankingInPool = idx + 1;
-      }
-    });
-  });
+  recalculateSeniPoolRankingsInPlace(tgrState.pesertaList, JCount);
 
   if (tgrState.sistemSeni === 'prestasi' && tgrState.activeVSMatch) {
     const mP = tgrState.pesertaList.find(p => p.id === tgrState.activeVSMatch?.merahPesertaId);
     const bP = tgrState.pesertaList.find(p => p.id === tgrState.activeVSMatch?.biruPesertaId);
     if (mP && bP && mP.finalScore !== undefined && bP.finalScore !== undefined) {
-      if (mP.finalScore > bP.finalScore) {
-        tgrState.activeVSMatch.winner = 'merah';
-      } else if (bP.finalScore > mP.finalScore) {
-        tgrState.activeVSMatch.winner = 'biru';
-      } else {
-        const cmp = comparePeserta(mP, bP);
-        tgrState.activeVSMatch.winner = cmp < 0 ? 'merah' : 'biru';
-      }
+      const cmp = compareSeniPesertaIPSI(mP, bP, JCount);
+      tgrState.activeVSMatch.winner = cmp <= 0 ? 'merah' : 'biru';
     }
   }
 };
@@ -440,8 +365,67 @@ export const updateArenaBaganWinner = (arena: ArenaContainer, catId: string, mat
   });
 };
 
+const computeCornerPenaltyTotal = (
+  pen: DewanPenaltyCorner | undefined,
+  accumulated: number = 0
+): number => {
+  let total = accumulated || 0;
+  if (!pen) return total;
+  if (pen.teguran1) total += 1;
+  if (pen.teguran2) total += 2;
+  if (pen.peringatan1) total += 5;
+  if (pen.peringatan2) total += 10;
+  return total;
+};
+
+export const buildMatchTechniqueDetail = (state: MatchState): MatchTechniqueDetail => {
+  const hits = Array.isArray(state.juriHits) ? state.juriHits : [];
+  const matchedHits = hits.filter((h) => h && h.isMatched);
+
+  const countCorner = (sudut: 'merah' | 'biru'): CornerTechniqueStats => {
+    const cornerHits = matchedHits.filter((h) => h.sudut === sudut);
+    const rawPunch = cornerHits.filter((h) => h.aksi === 'punch').length;
+    const rawKick = cornerHits.filter((h) => h.aksi === 'kick').length;
+    const pukulan = Math.ceil(rawPunch / 2);
+    const tendangan = Math.ceil(rawKick / 2);
+    const poinJatuhan = Math.max(0, state.directPoints?.[sudut] || 0);
+    const jatuhan = Math.round(poinJatuhan / 3);
+    const penalti = computeCornerPenaltyTotal(
+      state.dewanPenalties?.[sudut],
+      state.accumulatedPenaltyDeductions?.[sudut] || 0
+    );
+
+    return {
+      pukulan,
+      tendangan,
+      jatuhan,
+      poinPukulan: pukulan,
+      poinTendangan: tendangan * 2,
+      poinJatuhan,
+      penalti
+    };
+  };
+
+  const perBabak = [1, 2, 3].map((babak) => {
+    const babakHits = matchedHits.filter((h) => h.babak === babak);
+    return {
+      babak,
+      pukulan: Math.ceil(babakHits.filter((h) => h.aksi === 'punch').length / 2),
+      tendangan: Math.ceil(babakHits.filter((h) => h.aksi === 'kick').length / 2)
+    };
+  });
+
+  return {
+    merah: countCorner('merah'),
+    biru: countCorner('biru'),
+    perBabak
+  };
+};
+
 export const determineArenaWinner = (arena: ArenaContainer) => {
   const state = arena.state;
+  recalculateArenaScores(arena);
+
   if (state.dewanPenalties.merah.disqualified) {
     state.winner = 'biru';
     state.matchStatus = 'selesai';
@@ -460,7 +444,7 @@ export const determineArenaWinner = (arena: ArenaContainer) => {
   }
 
   const newHistory: MatchHistory = {
-    id: Math.random().toString(36).substring(2),
+    id: `hist_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     namaEvent: state.namaEvent,
     partai: state.partai,
     kelas: state.kelas,
@@ -470,7 +454,10 @@ export const determineArenaWinner = (arena: ArenaContainer) => {
     winner: state.winner,
     skorAkhirMerah: state.scores.merah.total,
     skorAkhirBiru: state.scores.biru.total,
-    tanggal: new Date().toISOString()
+    tanggal: new Date().toISOString(),
+    arenaId: arena.info.id,
+    gelanggang: arena.info.nama,
+    detailTeknik: buildMatchTechniqueDetail(state)
   };
   arena.histories.push(newHistory);
 

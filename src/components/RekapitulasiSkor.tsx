@@ -28,10 +28,11 @@ import {
   Edit3,
   Building,
   UserCheck,
-  ChevronDown
+  ChevronDown,
+  ListOrdered
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { MatchHistory, TGRPeserta, TGRState, MatchState, GelanggangInfo } from '../types';
+import { MatchHistory, TGRPeserta, TGRState, MatchState, GelanggangInfo, BaganCategory } from '../types';
 import { playBeep } from '../utils/sound';
 import {
   loadAllUploadedAthletes,
@@ -43,6 +44,11 @@ import {
   ContingentMedalRecord,
   CategoryMedalWinnerGroup
 } from '../utils/contingentMedalCalculator';
+import {
+  computeTandingPoolStandings,
+  groupSeniParticipantsByPool,
+  isPesertaDisqualified
+} from '../utils/poolRankingUtils';
 import UploadKontingenModal from './UploadKontingenModal';
 import EditMedaliKontingenModal from './EditMedaliKontingenModal';
 
@@ -69,7 +75,8 @@ export default function RekapitulasiSkor({
   className = "",
   isEmbedded = false
 }: RekapitulasiSkorProps) {
-  const [activeTab, setActiveTab] = useState<'klasemen_kontingen' | 'klasemen_kategori' | 'daftar_atlet' | 'tanding' | 'seni'>('klasemen_kontingen');
+  const [activeTab, setActiveTab] = useState<'klasemen_kontingen' | 'klasemen_kategori' | 'ranking_pool' | 'daftar_atlet' | 'tanding' | 'seni'>('klasemen_kontingen');
+  const [poolTypeFilter, setPoolTypeFilter] = useState<'semua' | 'tanding' | 'seni'>('semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('semua');
   const [filterMode, setFilterMode] = useState<'all' | 'with_medals'>('all'); // all = show all uploaded contingents
@@ -103,19 +110,77 @@ export default function RekapitulasiSkor({
     handleRefreshData();
   }, []);
 
-  // Effective Seni participants
+  // Effective Seni participants (current + multi-arena deduplicated)
   const effectiveTgrPeserta = useMemo(() => {
     if (tgrPeserta && tgrPeserta.length > 0) return tgrPeserta;
     if (tgrState?.pesertaList) return tgrState.pesertaList;
     return [];
   }, [tgrPeserta, tgrState]);
 
+  const allSeniForPools = useMemo(() => {
+    const map = new Map<string, TGRPeserta>();
+    const addItem = (p: TGRPeserta) => {
+      if (!p || !p.id) return;
+      const existing = map.get(p.id);
+      if (!existing || (existing.finalScore === undefined && p.finalScore !== undefined)) {
+        map.set(p.id, p);
+      }
+    };
+    effectiveTgrPeserta.forEach(addItem);
+    if (allArenasMap) {
+      Object.values(allArenasMap).forEach((arena) => {
+        (arena.tgrState?.pesertaList || []).forEach(addItem);
+      });
+    }
+    return Array.from(map.values());
+  }, [effectiveTgrPeserta, allArenasMap]);
+
+  const allBaganForPools = useMemo(() => {
+    const map = new Map<string, BaganCategory>();
+    const addCat = (c: BaganCategory) => {
+      if (!c || !c.id) return;
+      if (!map.has(c.id)) map.set(c.id, c);
+    };
+    (state?.baganCategories || state?.baganData || []).forEach(addCat);
+    if (allArenasMap) {
+      Object.values(allArenasMap).forEach((arena) => {
+        (arena.state?.baganCategories || arena.state?.baganData || []).forEach(addCat);
+      });
+    }
+    return Array.from(map.values());
+  }, [state, allArenasMap]);
+
+  const allHistoriesForPools = useMemo(() => {
+    const map = new Map<string, MatchHistory>();
+    const addHist = (h: MatchHistory) => {
+      if (!h || !h.id) return;
+      if (!map.has(h.id)) map.set(h.id, h);
+    };
+    histories.forEach(addHist);
+    (state?.histories || []).forEach(addHist);
+    if (allArenasMap) {
+      Object.values(allArenasMap).forEach((arena) => {
+        (arena.histories || []).forEach(addHist);
+      });
+    }
+    return Array.from(map.values());
+  }, [histories, state, allArenasMap]);
+
+  const seniPoolStandings = useMemo(
+    () => groupSeniParticipantsByPool(allSeniForPools, tgrState?.jumlahJuri || 5),
+    [allSeniForPools, tgrState?.jumlahJuri]
+  );
+
+  const tandingPoolStandings = useMemo(
+    () => computeTandingPoolStandings(allBaganForPools, allHistoriesForPools),
+    [allBaganForPools, allHistoriesForPools]
+  );
+
   // Completed TGR
   const completedTgr = useMemo(() => {
-    return effectiveTgrPeserta
-      .filter(p => p.status === 'Sudah Menilai' || p.finalScore !== undefined)
-      .sort((a, b) => (b.finalScore || 0) - (a.finalScore || 0));
-  }, [effectiveTgrPeserta]);
+    return allSeniForPools
+      .filter(p => p.status === 'Sudah Menilai' || p.finalScore !== undefined);
+  }, [allSeniForPools]);
 
   // Main Calculation from Calculator Engine
   const {
@@ -202,7 +267,7 @@ export default function RekapitulasiSkor({
     );
   }, [histories, searchQuery]);
 
-  // Filtered TGR
+  // Filtered TGR & Per-Pool Standings
   const filteredTgr = useMemo(() => {
     if (!searchQuery.trim()) return completedTgr;
     const q = searchQuery.toLowerCase().trim();
@@ -213,6 +278,33 @@ export default function RekapitulasiSkor({
       `no ${p.noUrut}`.includes(q)
     );
   }, [completedTgr, searchQuery]);
+
+  const filteredSeniPools = useMemo(() => {
+    if (!searchQuery.trim()) return seniPoolStandings;
+    const q = searchQuery.toLowerCase().trim();
+    return seniPoolStandings.filter(grp =>
+      grp.title.toLowerCase().includes(q) ||
+      grp.poolName.toLowerCase().includes(q) ||
+      grp.pesertaList.some(p =>
+        p.nama.toLowerCase().includes(q) ||
+        p.kontingen.toLowerCase().includes(q)
+      )
+    );
+  }, [seniPoolStandings, searchQuery]);
+
+  const filteredTandingPools = useMemo(() => {
+    if (!searchQuery.trim()) return tandingPoolStandings;
+    const q = searchQuery.toLowerCase().trim();
+    return tandingPoolStandings.filter(grp =>
+      grp.categoryName.toLowerCase().includes(q) ||
+      grp.poolName.toLowerCase().includes(q) ||
+      grp.kelas.toLowerCase().includes(q) ||
+      grp.standings.some(s =>
+        s.nama.toLowerCase().includes(q) ||
+        s.kontingen.toLowerCase().includes(q)
+      )
+    );
+  }, [tandingPoolStandings, searchQuery]);
 
   // Top Contingent (Champion)
   const topContingent = contingentRecords.length > 0 && contingentRecords[0].total > 0 ? contingentRecords[0] : null;
@@ -446,6 +538,18 @@ export default function RekapitulasiSkor({
               >
                 <Medal className="w-3.5 h-3.5" />
                 <span>MEDALI PER KATEGORI ({categoryGroups.length})</span>
+              </button>
+
+              <button
+                onClick={() => { playBeep('click'); setActiveTab('ranking_pool'); }}
+                className={`px-3.5 py-1.5 rounded-lg text-[10px] font-black font-sport tracking-wider uppercase transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                  activeTab === 'ranking_pool'
+                    ? 'bg-indigo-500 text-white shadow-md'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                }`}
+              >
+                <ListOrdered className="w-3.5 h-3.5" />
+                <span>RANKING PER POOL ({tandingPoolStandings.length + seniPoolStandings.length})</span>
               </button>
 
               <button
@@ -987,44 +1091,328 @@ export default function RekapitulasiSkor({
             </div>
           )}
 
-          {/* TAB 5: DETAIL HASIL SENI TGR */}
-          {activeTab === 'seni' && (
-            <div className="space-y-4">
-              <h3 className="text-xs font-black font-sport tracking-wider text-pink-400 uppercase flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-pink-400" />
-                <span>DAFTAR HASIL PERTANDINGAN SENI TGR ({filteredTgr.length} PENAMPILAN)</span>
-              </h3>
-
-              <div className="border border-slate-800/90 rounded-2xl bg-slate-950/80 overflow-hidden shadow-xl">
-                <div className="max-h-[500px] overflow-y-auto">
-                  <table className="w-full text-left text-xs font-mono">
-                    <thead className="bg-slate-900 text-slate-400 text-[10px] uppercase font-bold sticky top-0 border-b border-slate-800">
-                      <tr>
-                        <th className="p-3">Peringkat</th>
-                        <th className="p-3">No Urut</th>
-                        <th className="p-3">Nama Pesilat</th>
-                        <th className="p-3">Kontingen</th>
-                        <th className="p-3">Kategori</th>
-                        <th className="p-3 text-right">Nilai Akhir</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/70 text-slate-300">
-                      {filteredTgr.map((p, idx) => (
-                        <tr key={`${p.id || 'p'}__${idx}`} className="hover:bg-slate-900/60">
-                          <td className="p-3 font-black text-amber-400">#{p.ranking || (idx + 1)}</td>
-                          <td className="p-3 text-slate-400">{p.noUrut}</td>
-                          <td className="p-3 font-bold text-white uppercase">{p.nama}</td>
-                          <td className="p-3 text-amber-300 font-bold uppercase">{p.kontingen}</td>
-                          <td className="p-3 text-slate-300">{p.kategori}</td>
-                          <td className="p-3 text-right font-sport font-black text-emerald-400 text-sm">
-                            {p.finalScore != null ? p.finalScore.toFixed(3) : '-'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+          {/* TAB: RANKING PER POOL (TANDING & SENI) */}
+          {activeTab === 'ranking_pool' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="text-xs font-black font-sport tracking-wider text-indigo-300 uppercase flex items-center gap-2">
+                  <ListOrdered className="w-4 h-4 text-indigo-400" />
+                  <span>KLASEMEN & RANKING PER POOL (TANDING & SENI)</span>
+                </h3>
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 text-[10px] font-mono">
+                  <button
+                    onClick={() => { playBeep('click'); setPoolTypeFilter('semua'); }}
+                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                      poolTypeFilter === 'semua' ? 'bg-indigo-500 text-white font-bold' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Semua Pool ({filteredTandingPools.length + filteredSeniPools.length})
+                  </button>
+                  <button
+                    onClick={() => { playBeep('click'); setPoolTypeFilter('tanding'); }}
+                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                      poolTypeFilter === 'tanding' ? 'bg-cyan-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Tanding ({filteredTandingPools.length})
+                  </button>
+                  <button
+                    onClick={() => { playBeep('click'); setPoolTypeFilter('seni'); }}
+                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                      poolTypeFilter === 'seni' ? 'bg-pink-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Seni TGR ({filteredSeniPools.length})
+                  </button>
                 </div>
               </div>
+
+              {(poolTypeFilter === 'semua' || poolTypeFilter === 'tanding') && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <span className="text-[11px] font-black font-sport tracking-wider text-cyan-400 uppercase">
+                      POOL KATEGORI TANDING ({filteredTandingPools.length})
+                    </span>
+                  </div>
+                  {filteredTandingPools.length === 0 ? (
+                    <div className="p-6 text-center border border-slate-800/80 rounded-2xl bg-slate-950/50 text-xs font-mono text-slate-500">
+                      Belum ada bagan pool tanding yang tersedia.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                      {filteredTandingPools.map((grp, gIdx) => (
+                        <div key={`${grp.categoryId}__${gIdx}`} className="border border-slate-800/90 rounded-2xl bg-slate-950/80 overflow-hidden">
+                          <div className="px-4 py-3 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-black text-white uppercase tracking-wide flex items-center gap-2">
+                                <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[10px]">
+                                  {grp.poolName}
+                                </span>
+                                <span>{grp.categoryName}</span>
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                                {grp.kelas} • {grp.gender} • {grp.usia}
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-mono text-slate-400 tabular-nums shrink-0">
+                              {grp.completedMatches}/{grp.totalMatches} Partai
+                            </span>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs font-mono">
+                              <thead className="bg-slate-900/50 text-slate-400 text-[9.5px] uppercase border-b border-slate-800">
+                                <tr>
+                                  <th className="p-2.5 text-center w-12">Rank</th>
+                                  <th className="p-2.5">Atlet</th>
+                                  <th className="p-2.5">Kontingen</th>
+                                  <th className="p-2.5 text-center">W/L</th>
+                                  <th className="p-2.5 text-right">Poin +/-</th>
+                                  <th className="p-2.5 text-right">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-800/60">
+                                {grp.standings.length === 0 ? (
+                                  <tr>
+                                    <td colSpan={6} className="p-4 text-center text-slate-500">
+                                      Belum ada atlet di pool ini.
+                                    </td>
+                                  </tr>
+                                ) : grp.standings.map((s, idx) => (
+                                  <tr key={`${s.nama}__${idx}`} className="hover:bg-slate-900/50">
+                                    <td className="p-2.5 text-center font-black tabular-nums">
+                                      <span className={
+                                        s.rank === 1 ? 'text-amber-400' :
+                                        s.rank === 2 ? 'text-slate-200' :
+                                        s.rank === 3 ? 'text-amber-600' : 'text-slate-500'
+                                      }>
+                                        #{s.rank}
+                                      </span>
+                                    </td>
+                                    <td className="p-2.5 font-bold text-white uppercase">{s.nama}</td>
+                                    <td className="p-2.5 text-amber-300 uppercase">{s.kontingen}</td>
+                                    <td className="p-2.5 text-center tabular-nums">
+                                      <span className="text-emerald-400 font-bold">{s.wins}</span>
+                                      <span className="text-slate-600">/</span>
+                                      <span className="text-rose-400">{s.losses}</span>
+                                    </td>
+                                    <td className="p-2.5 text-right tabular-nums text-slate-300">
+                                      {s.pointDiff >= 0 ? `+${s.pointDiff}` : s.pointDiff}
+                                    </td>
+                                    <td className="p-2.5 text-right">
+                                      <span className={`text-[10px] font-bold uppercase ${
+                                        s.medal === 'gold' ? 'text-amber-300' :
+                                        s.medal === 'silver' ? 'text-slate-200' :
+                                        s.medal === 'bronze' ? 'text-orange-400' : 'text-slate-400'
+                                      }`}>
+                                        {s.statusLabel}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(poolTypeFilter === 'semua' || poolTypeFilter === 'seni') && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <span className="text-[11px] font-black font-sport tracking-wider text-pink-400 uppercase">
+                      POOL KATEGORI SENI TGR ({filteredSeniPools.length})
+                    </span>
+                  </div>
+                  {filteredSeniPools.length === 0 ? (
+                    <div className="p-6 text-center border border-slate-800/80 rounded-2xl bg-slate-950/50 text-xs font-mono text-slate-500">
+                      Belum ada peserta seni dalam pool.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                      {filteredSeniPools.map((grp) => (
+                        <div key={grp.poolKey} className="border border-slate-800/90 rounded-2xl bg-slate-950/80 overflow-hidden">
+                          <div className="px-4 py-3 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-black text-white uppercase tracking-wide flex items-center gap-2">
+                                <span className={`px-2 py-0.5 rounded border text-[10px] ${
+                                  grp.isFinalPool
+                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                    : 'bg-pink-500/20 text-pink-300 border-pink-500/40'
+                                }`}>
+                                  {grp.poolName}
+                                </span>
+                                <span>{grp.kategori} • {grp.gender} • {grp.usia}</span>
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-mono text-slate-400 tabular-nums shrink-0">
+                              {grp.scoredCount}/{grp.totalCount} Dinilai
+                            </span>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs font-mono">
+                              <thead className="bg-slate-900/50 text-slate-400 text-[9.5px] uppercase border-b border-slate-800">
+                                <tr>
+                                  <th className="p-2.5 text-center w-14">Rank Pool</th>
+                                  <th className="p-2.5 text-center w-12">Undian</th>
+                                  <th className="p-2.5">Nama Pesilat</th>
+                                  <th className="p-2.5">Kontingen</th>
+                                  <th className="p-2.5 text-right">Nilai Akhir</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-800/60">
+                                {grp.pesertaList.map((p, idx) => {
+                                  const isDisq = isPesertaDisqualified(p);
+                                  const rankVal = p.rankingInPool ?? p.ranking;
+                                  return (
+                                    <tr key={`${p.id}__${idx}`} className="hover:bg-slate-900/50">
+                                      <td className="p-2.5 text-center font-black tabular-nums">
+                                        {isDisq ? (
+                                          <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 text-[9px] font-black">
+                                            DISQ
+                                          </span>
+                                        ) : p.finalScore !== undefined && rankVal ? (
+                                          <span className={
+                                            rankVal === 1 ? 'text-amber-400' :
+                                            rankVal === 2 ? 'text-slate-200' :
+                                            rankVal === 3 ? 'text-amber-600' : 'text-slate-400'
+                                          }>
+                                            #{rankVal}
+                                          </span>
+                                        ) : (
+                                          <span className="text-slate-600">-</span>
+                                        )}
+                                      </td>
+                                      <td className="p-2.5 text-center text-slate-400 tabular-nums">
+                                        {p.noUndian || p.noUrut}
+                                      </td>
+                                      <td className="p-2.5 font-bold text-white uppercase">{p.nama}</td>
+                                      <td className="p-2.5 text-amber-300 uppercase">{p.kontingen}</td>
+                                      <td className="p-2.5 text-right font-sport font-black tabular-nums">
+                                        {isDisq ? (
+                                          <span className="text-rose-400 text-xs">DISKUALIFIKASI</span>
+                                        ) : p.finalScore !== undefined ? (
+                                          <span className="text-emerald-400 text-sm">{p.finalScore.toFixed(3)}</span>
+                                        ) : (
+                                          <span className="text-slate-500 text-[10px] font-mono">{p.status}</span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 5: DETAIL HASIL SENI TGR (DIKELOMPOKKAN PER POOL) */}
+          {activeTab === 'seni' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-black font-sport tracking-wider text-pink-400 uppercase flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-pink-400" />
+                  <span>DAFTAR HASIL PERTANDINGAN SENI TGR PER POOL ({filteredTgr.length} PENAMPILAN SELESAI)</span>
+                </h3>
+              </div>
+
+              {filteredSeniPools.filter(g => g.scoredCount > 0).length === 0 ? (
+                <div className="p-8 text-center border border-slate-800/80 rounded-2xl bg-slate-950/60 text-xs font-mono text-slate-500">
+                  Belum ada hasil penilaian Seni TGR yang sesuai filter.
+                </div>
+              ) : (
+                <div className="space-y-4 max-h-[600px] overflow-y-auto pr-1">
+                  {filteredSeniPools
+                    .filter((grp) => grp.scoredCount > 0)
+                    .map((grp) => {
+                      const scoredRows = grp.pesertaList.filter((p) => {
+                        if (p.finalScore === undefined && p.status !== 'Sudah Menilai') return false;
+                        if (!searchQuery.trim()) return true;
+                        const q = searchQuery.toLowerCase().trim();
+                        return (
+                          p.nama.toLowerCase().includes(q) ||
+                          p.kontingen.toLowerCase().includes(q) ||
+                          grp.title.toLowerCase().includes(q)
+                        );
+                      });
+                      if (scoredRows.length === 0) return null;
+
+                      return (
+                        <div key={grp.poolKey} className="border border-slate-800/90 rounded-2xl bg-slate-950/80 overflow-hidden shadow-xl">
+                          <div className="px-4 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
+                                grp.isFinalPool
+                                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                  : 'bg-pink-500/20 text-pink-300 border border-pink-500/40'
+                              }`}>
+                                {grp.poolName}
+                              </span>
+                              <span className="text-xs font-black text-white uppercase tracking-wider">
+                                {grp.kategori} • {grp.gender} • {grp.usia}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                              {scoredRows.length} Penampilan Selesai
+                            </span>
+                          </div>
+                          <table className="w-full text-left text-xs font-mono">
+                            <thead className="bg-slate-900/60 text-slate-400 text-[10px] uppercase font-bold border-b border-slate-800">
+                              <tr>
+                                <th className="p-3 w-24">Rank Pool</th>
+                                <th className="p-3 w-20">No Urut</th>
+                                <th className="p-3">Nama Pesilat</th>
+                                <th className="p-3">Kontingen</th>
+                                <th className="p-3">Pool</th>
+                                <th className="p-3 text-right">Nilai Akhir</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/70 text-slate-300">
+                              {scoredRows.map((p, idx) => {
+                                const isDisq = isPesertaDisqualified(p);
+                                const rankPool = p.rankingInPool ?? p.ranking ?? (idx + 1);
+                                return (
+                                  <tr key={`${p.id || 'p'}__${idx}`} className="hover:bg-slate-900/60">
+                                    <td className="p-3 font-black tabular-nums">
+                                      {isDisq ? (
+                                        <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 text-[10px] font-black">
+                                          DISQ
+                                        </span>
+                                      ) : (
+                                        <span className="text-amber-400">#{rankPool}</span>
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-slate-400 tabular-nums">{p.noUndian || p.noUrut}</td>
+                                    <td className="p-3 font-bold text-white uppercase">{p.nama}</td>
+                                    <td className="p-3 text-amber-300 font-bold uppercase">{p.kontingen}</td>
+                                    <td className="p-3 text-slate-300">{grp.poolName}</td>
+                                    <td className="p-3 text-right font-sport font-black text-sm tabular-nums">
+                                      {isDisq ? (
+                                        <span className="text-rose-400 text-xs">DISKUALIFIKASI</span>
+                                      ) : (
+                                        <span className="text-emerald-400">
+                                          {p.finalScore != null ? p.finalScore.toFixed(3) : '-'}
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
             </div>
           )}
 
