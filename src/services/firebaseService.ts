@@ -14,6 +14,7 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
   setDoc,
@@ -58,9 +59,24 @@ export interface FirestoreErrorInfo {
 
 const typedFirebaseConfig = firebaseConfig as typeof firebaseConfig & { firestoreDatabaseId?: string };
 const app = getApps().length > 0 ? getApp() : initializeApp(typedFirebaseConfig);
-export const db = typedFirebaseConfig.firestoreDatabaseId
-  ? getFirestore(app, typedFirebaseConfig.firestoreDatabaseId)
-  : getFirestore(app);
+
+function createFirestoreInstance() {
+  const settings = {
+    experimentalForceLongPolling: true,
+    ignoreUndefinedProperties: true,
+  };
+  try {
+    return typedFirebaseConfig.firestoreDatabaseId
+      ? initializeFirestore(app, settings, typedFirebaseConfig.firestoreDatabaseId)
+      : initializeFirestore(app, settings);
+  } catch {
+    return typedFirebaseConfig.firestoreDatabaseId
+      ? getFirestore(app, typedFirebaseConfig.firestoreDatabaseId)
+      : getFirestore(app);
+  }
+}
+
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 
 export const SCOPES = [
@@ -127,14 +143,41 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+function isTransientOfflineError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  const code = (error as any)?.code ? String((error as any).code).toLowerCase() : '';
+  return (
+    code === 'unavailable' ||
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore')
+  );
+}
+
+async function withFirestoreRetry<T>(fn: () => Promise<T>, retries = 2, delayMs = 1200): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries && isTransientOfflineError(err)) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
 // Validate connection to Firestore on boot (only when Firestore DB is configured)
 async function testConnection() {
   if (!typedFirebaseConfig.firestoreDatabaseId) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration (client is offline).');
+    if (isTransientOfflineError(error)) {
+      console.warn('Firestore masih dalam mode offline atau belum terjangkau:', error instanceof Error ? error.message : error);
     }
   }
 }
@@ -307,23 +350,23 @@ export async function ensureUserAndTournament(
   const photoURL = (user.photoURL || '').slice(0, 500);
 
   try {
-    const userSnap = await getDoc(userRef);
+    const userSnap = await withFirestoreRetry(() => getDoc(userRef));
     if (!userSnap.exists()) {
-      await setDoc(userRef, {
+      await withFirestoreRetry(() => setDoc(userRef, {
         uid,
         displayName,
         ...(photoURL ? { photoURL } : {}),
         activeTournamentId: tournamentId,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
-      });
+      }));
     } else {
-      await updateDoc(userRef, {
+      await withFirestoreRetry(() => updateDoc(userRef, {
         displayName,
         ...(photoURL ? { photoURL } : {}),
         activeTournamentId: tournamentId,
         updatedAt: serverTimestamp()
-      });
+      }));
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, userPath);
@@ -334,20 +377,20 @@ export async function ensureUserAndTournament(
     const privatePath = `users/${uid}/private/info`;
     const privateRef = doc(db, 'users', uid, 'private', 'info');
     try {
-      const privSnap = await getDoc(privateRef);
+      const privSnap = await withFirestoreRetry(() => getDoc(privateRef));
       const safeEmail = user.email.slice(0, 254);
       if (!privSnap.exists()) {
-        await setDoc(privateRef, {
+        await withFirestoreRetry(() => setDoc(privateRef, {
           uid,
           email: safeEmail,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
-        });
+        }));
       } else if (privSnap.data()?.email !== safeEmail) {
-        await updateDoc(privateRef, {
+        await withFirestoreRetry(() => updateDoc(privateRef, {
           email: safeEmail,
           updatedAt: serverTimestamp()
-        });
+        }));
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, privatePath);
@@ -359,15 +402,15 @@ export async function ensureUserAndTournament(
   const trnRef = doc(db, 'tournaments', tournamentId);
   const safeEventName = (namaEvent || 'Kejuaraan Pencak Silat').slice(0, 160);
   try {
-    const trnSnap = await getDoc(trnRef);
+    const trnSnap = await withFirestoreRetry(() => getDoc(trnRef));
     if (!trnSnap.exists()) {
-      await setDoc(trnRef, {
+      await withFirestoreRetry(() => setDoc(trnRef, {
         id: tournamentId,
         ownerId: uid,
         namaEvent: safeEventName,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
-      });
+      }));
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, trnPath);
